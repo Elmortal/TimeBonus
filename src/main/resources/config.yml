@@ -1,0 +1,55 @@
+# Максимальное количество наград одному игроку в сутки
+daily-limit: 6
+
+# Время в минутах, которое нужно отыграть для получения награды
+required-minutes: 30
+
+rewards:
+  vsemag:
+    permission: "luckperms.group.vsemag"
+    amount: 50000.0
+  vlastelin:
+    permission: "luckperms.group.vlastelin"
+    amount: 25000.0
+  vladelec:
+    permission: "luckperms.group.vladelec"
+    amount: 20000.0
+  osnovatel:
+    permission: "luckperms.group.osnovatel"
+    amount: 17500.0
+  sozdatel:
+    permission: "luckperms.group.sozdatel"
+    amount: 15000.0
+  operator:
+    permission: "luckperms.group.operator"
+    amount: 12500.0
+  gladmin:
+    permission: "luckperms.group.gladmin"
+    amount: 10000.0
+  admin:
+    permission: "luckperms.group.admin"
+    amount: 7500.0
+  moderator:
+    permission: "luckperms.group.moderator"
+    amount: 7000.0
+  creative:
+    permission: "luckperms.group.creative"
+    amount: 5000.0
+  deluxe:
+    permission: "luckperms.group.deluxe"
+    amount: 2500.0
+  premium:
+    permission: "luckperms.group.premium"
+    amount: 1250.0
+  lux:
+    permission: "luckperms.group.luxe"
+    amount: 1000.0
+  vip:
+    permission: "luckperms.group.vip"
+    amount: 750.0
+  default:
+    permission: "luckperms.group.default"
+    amount: 100.0
+
+messages:
+  reward-received: "<green>Вы получили бонус в размере <gold>%amount%</gold> за %minutes% минут игры! (<gray>%current%/%limit%</gray>)"
