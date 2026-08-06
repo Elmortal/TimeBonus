@@ -3,3 +3,9 @@ version: 1.0
 main: com.example.timebonus.TimeBonusPlugin
 api-version: "1.21"
 depend: [Vault]
+commands:
+  timebonus:
+    description: Главная команда плагина TimeBonus
+    aliases: [tb]
+    permission: timebonus.admin
+    permission-message: "<red>У вас нет прав для использования этой команды!"
