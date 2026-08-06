@@ -3,15 +3,21 @@ package com.example.timebonus;
 import net.milkbowl.vault.economy.Economy;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.UUID;
 
-public final class TimeBonusPlugin extends JavaPlugin {
+public final class TimeBonusPlugin extends JavaPlugin implements CommandExecutor, TabCompleter {
 
     private Economy economy;
     private final HashMap<UUID, Integer> minutesPlayed = new HashMap<>();
@@ -22,9 +28,14 @@ public final class TimeBonusPlugin extends JavaPlugin {
         saveDefaultConfig();
 
         if (!setupEconomy()) {
-            getLogger().severe("Не найден плагин Vault или экономический плагин (например, EssentialsX)! Плагин отключается.");
+            getLogger().severe("Не найден плагин Vault или экономический плагин! Плагин отключается.");
             getServer().getPluginManager().disablePlugin(this);
             return;
+        }
+
+        if (getCommand("timebonus") != null) {
+            getCommand("timebonus").setExecutor(this);
+            getCommand("timebonus").setTabCompleter(this);
         }
 
         startPlaytimeTracker();
@@ -52,7 +63,6 @@ public final class TimeBonusPlugin extends JavaPlugin {
     }
 
     private void startPlaytimeTracker() {
-        // Запускаем задачу каждую минуту (1200 тиков = 60 секунд * 20 тиков)
         new BukkitRunnable() {
             @Override
             public void run() {
@@ -62,26 +72,18 @@ public final class TimeBonusPlugin extends JavaPlugin {
                 for (Player player : Bukkit.getOnlinePlayers()) {
                     UUID uuid = player.getUniqueId();
 
-                    // Проверяем лимит наград на сегодня
                     int currentClaims = dailyClaims.getOrDefault(uuid, 0);
                     if (currentClaims >= dailyLimit) {
                         continue;
                     }
 
-                    // Увеличиваем время игры на 1 минуту
                     int currentMinutes = minutesPlayed.getOrDefault(uuid, 0) + 1;
 
                     if (currentMinutes >= requiredMinutes) {
-                        // Игрок отыграл нужное время, выдаем награду
                         giveReward(player, currentClaims + 1, dailyLimit, requiredMinutes);
-                        
-                        // Сбрасываем счетчик минут для следующей награды
                         minutesPlayed.put(uuid, 0);
-                        
-                        // Увеличиваем счетчик полученных наград
                         dailyClaims.put(uuid, currentClaims + 1);
                     } else {
-                        // Обновляем количество отыгранных минут
                         minutesPlayed.put(uuid, currentMinutes);
                     }
                 }
@@ -91,11 +93,8 @@ public final class TimeBonusPlugin extends JavaPlugin {
 
     private void giveReward(Player player, int currentClaimNumber, int dailyLimit, int requiredMinutes) {
         double rewardAmount = getRewardForPlayer(player);
-        
-        // Начисляем деньги через Vault
         economy.depositPlayer(player, rewardAmount);
 
-        // Формируем и отправляем сообщение
         String msgTemplate = getConfig().getString("messages.reward-received", "<green>Бонус выдан!");
         String formattedMsg = msgTemplate
                 .replace("%amount%", String.valueOf(rewardAmount))
@@ -107,7 +106,6 @@ public final class TimeBonusPlugin extends JavaPlugin {
     }
 
     private double getRewardForPlayer(Player player) {
-        // Полный список групп от самой престижной к базовой
         String[] groups = {
                 "vsemag", "vlastelin", "vladelec", "osnovatel", "sozdatel",
                 "operator", "gladmin", "admin", "moderator", "creative",
@@ -124,7 +122,135 @@ public final class TimeBonusPlugin extends JavaPlugin {
             }
         }
 
-        // Страховочный возврат, если что-то пошло не так
         return 100.0;
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (!sender.hasPermission("timebonus.admin")) {
+            String noPerm = getConfig().getString("messages.permission-message", "<red>У вас нет прав!");
+            sender.sendMessage(MiniMessage.miniMessage().deserialize(noPerm));
+            return true;
+        }
+
+        if (args.length == 0) {
+            sendHelp(sender);
+            return true;
+        }
+
+        String subCommand = args[0].toLowerCase();
+
+        switch (subCommand) {
+            case "reload":
+                reloadConfig();
+                String reloadMsg = getConfig().getString("messages.reload-success", "<green>Конфиг перезагружен!");
+                sender.sendMessage(MiniMessage.miniMessage().deserialize(reloadMsg));
+                break;
+
+            case "reset":
+                if (args.length < 2) {
+                    sender.sendMessage(MiniMessage.miniMessage().deserialize("<red>Использование: /tb reset <игрок>"));
+                    return true;
+                }
+                Player targetReset = Bukkit.getPlayer(args[1]);
+                if (targetReset == null) {
+                    String notFound = getConfig().getString("messages.player-not-found", "<red>Игрок не найден!");
+                    sender.sendMessage(MiniMessage.miniMessage().deserialize(notFound));
+                    return true;
+                }
+                minutesPlayed.remove(targetReset.getUniqueId());
+                dailyClaims.remove(targetReset.getUniqueId());
+
+                String resetMsg = getConfig().getString("messages.reset-success", "<green>Сброшено!")
+                        .replace("%player%", targetReset.getName());
+                sender.sendMessage(MiniMessage.miniMessage().deserialize(resetMsg));
+                break;
+
+            case "give":
+                if (args.length < 2) {
+                    sender.sendMessage(MiniMessage.miniMessage().deserialize("<red>Использование: /tb give <игрок>"));
+                    return true;
+                }
+                Player targetGive = Bukkit.getPlayer(args[1]);
+                if (targetGive == null) {
+                    String notFound = getConfig().getString("messages.player-not-found", "<red>Игрок не найден!");
+                    sender.sendMessage(MiniMessage.miniMessage().deserialize(notFound));
+                    return true;
+                }
+                int currentClaims = dailyClaims.getOrDefault(targetGive.getUniqueId(), 0);
+                int dailyLimit = getConfig().getInt("daily-limit", 6);
+                int requiredMinutes = getConfig().getInt("required-minutes", 30);
+
+                giveReward(targetGive, currentClaims + 1, dailyLimit, requiredMinutes);
+                dailyClaims.put(targetGive.getUniqueId(), currentClaims + 1);
+
+                String giveMsg = getConfig().getString("messages.give-success", "<green>Выдано!")
+                        .replace("%player%", targetGive.getName());
+                sender.sendMessage(MiniMessage.miniMessage().deserialize(giveMsg));
+                break;
+
+            case "stats":
+                if (args.length < 2) {
+                    sender.sendMessage(MiniMessage.miniMessage().deserialize("<red>Использование: /tb stats <игрок>"));
+                    return true;
+                }
+                Player targetStats = Bukkit.getPlayer(args[1]);
+                if (targetStats == null) {
+                    String notFound = getConfig().getString("messages.player-not-found", "<red>Игрок не найден!");
+                    sender.sendMessage(MiniMessage.miniMessage().deserialize(notFound));
+                    return true;
+                }
+                int minutes = minutesPlayed.getOrDefault(targetStats.getUniqueId(), 0);
+                int claims = dailyClaims.getOrDefault(targetStats.getUniqueId(), 0);
+                int reqMin = getConfig().getInt("required-minutes", 30);
+                int limit = getConfig().getInt("daily-limit", 6);
+
+                List<String> statsLines = getConfig().getStringList("messages.stats");
+                for (String line : statsLines) {
+                    String formatted = line
+                            .replace("%player%", targetStats.getName())
+                            .replace("%minutes%", String.valueOf(minutes))
+                            .replace("%required%", String.valueOf(reqMin))
+                            .replace("%claims%", String.valueOf(claims))
+                            .replace("%limit%", String.valueOf(limit));
+                    sender.sendMessage(MiniMessage.miniMessage().deserialize(formatted));
+                }
+                break;
+
+            default:
+                sendHelp(sender);
+                break;
+        }
+
+        return true;
+    }
+
+    private void sendHelp(CommandSender sender) {
+        List<String> helpLines = getConfig().getStringList("messages.help");
+        for (String line : helpLines) {
+            sender.sendMessage(MiniMessage.miniMessage().deserialize(line));
+        }
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        List<String> completions = new ArrayList<>();
+
+        if (!sender.hasPermission("timebonus.admin")) {
+            return completions;
+        }
+
+        if (args.length == 1) {
+            completions.add("reload");
+            completions.add("reset");
+            completions.add("give");
+            completions.add("stats");
+        } else if (args.length == 2 && (args[0].equalsIgnoreCase("reset") || args[0].equalsIgnoreCase("give") || args[0].equalsIgnoreCase("stats"))) {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                completions.add(player.getName());
+            }
+        }
+
+        return completions;
     }
 }
