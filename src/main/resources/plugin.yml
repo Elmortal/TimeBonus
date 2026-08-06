@@ -1,0 +1,5 @@
+name: TimeBonus
+version: 1.0
+main: com.example.timebonus.TimeBonusPlugin
+api-version: "1.21"
+depend: [Vault]
