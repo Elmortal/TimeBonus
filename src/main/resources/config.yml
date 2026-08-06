@@ -42,7 +42,7 @@ rewards:
     permission: "luckperms.group.premium"
     amount: 1250.0
   lux:
-    permission: "luckperms.group.luxe"
+    permission: "luckperms.group.lux"
     amount: 1000.0
   vip:
     permission: "luckperms.group.vip"
@@ -53,3 +53,17 @@ rewards:
 
 messages:
   reward-received: "<green>Вы получили бонус в размере <gold>%amount%</gold> за %minutes% минут игры! (<gray>%current%/%limit%</gray>)"
+  reload-success: "<green>Конфигурация плагина TimeBonus успешно перезагружена!"
+  player-not-found: "<red>Игрок не найден или оффлайн!"
+  reset-success: "<green>Лимит наград и прогресс для игрока <gold>%player%</gold> успешно сброшены."
+  give-success: "<green>Бонус успешно выдан игроку <gold>%player%</gold>."
+  stats:
+    - "<gold>=== Статистика TimeBonus: <yellow>%player%</yellow> ==="
+    - "<gray>Отыграно минут: <green>%minutes%/%required%</green>"
+    - "<gray>Получено бонусов сегодня: <green>%claims%/%limit%</green>"
+  help:
+    - "<gold>=== Команды TimeBonus ==="
+    - "<yellow>/tb reload</yellow> - Перезагрузить конфиг"
+    - "<yellow>/tb stats <игрок></yellow> - Посмотреть прогресс игрока"
+    - "<yellow>/tb reset <игрок></yellow> - Сбросить лимит наград игроку"
+    - "<yellow>/tb give <игрок></yellow> - Принудительно выдать бонус"
