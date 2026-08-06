@@ -1,5 +1,7 @@
 package com.example.timebonus;
 
+import net.luckperms.api.LuckPerms;
+import net.luckperms.api.model.user.User;
 import net.milkbowl.vault.economy.Economy;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
@@ -20,6 +22,7 @@ import java.util.UUID;
 public final class TimeBonusPlugin extends JavaPlugin implements CommandExecutor, TabCompleter {
 
     private Economy economy;
+    private LuckPerms luckPerms;
     private final HashMap<UUID, Integer> minutesPlayed = new HashMap<>();
     private final HashMap<UUID, Integer> dailyClaims = new HashMap<>();
 
@@ -32,6 +35,8 @@ public final class TimeBonusPlugin extends JavaPlugin implements CommandExecutor
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
+
+        setupLuckPerms();
 
         if (getCommand("timebonus") != null) {
             getCommand("timebonus").setExecutor(this);
@@ -60,6 +65,15 @@ public final class TimeBonusPlugin extends JavaPlugin implements CommandExecutor
         }
         economy = rsp.getProvider();
         return economy != null;
+    }
+
+    private void setupLuckPerms() {
+        RegisteredServiceProvider<LuckPerms> provider = Bukkit.getServicesManager().getRegistration(LuckPerms.class);
+        if (provider != null) {
+            luckPerms = provider.getProvider();
+        } else {
+            getLogger().warning("LuckPerms не найден! Определение групп будет работать в резервном режиме.");
+        }
     }
 
     private void startPlaytimeTracker() {
@@ -106,10 +120,26 @@ public final class TimeBonusPlugin extends JavaPlugin implements CommandExecutor
     }
 
     private double getRewardForPlayer(Player player) {
+        String primaryGroup = null;
+
+        // Если LuckPerms установлен, получаем первичную группу игрока напрямую
+        if (luckPerms != null) {
+            User user = luckPerms.getUserManager().getUser(player.getUniqueId());
+            if (user != null) {
+                primaryGroup = user.getPrimaryGroup().toLowerCase();
+            }
+        }
+
+        // 1. Проверяем по названию основной группы из LuckPerms
+        if (primaryGroup != null && getConfig().contains("rewards." + primaryGroup)) {
+            return getConfig().getDouble("rewards." + primaryGroup + ".amount", 100.0);
+        }
+
+        // 2. Резервная проверка (если LuckPerms не подключен или у игрока есть специальное право)
         String[] groups = {
                 "vsemag", "vlastelin", "vladelec", "osnovatel", "sozdatel",
                 "operator", "gladmin", "admin", "moderator", "creative",
-                "deluxe", "premium", "lux", "vip", "default"
+                "deluxe", "premium", "lux", "vip"
         };
 
         for (String group : groups) {
@@ -122,7 +152,8 @@ public final class TimeBonusPlugin extends JavaPlugin implements CommandExecutor
             }
         }
 
-        return 100.0;
+        // Если группа не найдена, выдаем награду по умолчанию
+        return getConfig().getDouble("rewards.default.amount", 100.0);
     }
 
     @Override
