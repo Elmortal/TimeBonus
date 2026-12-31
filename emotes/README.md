@@ -140,15 +140,18 @@ Edit `generate_emotes.py` and re-run `python3 generate_emotes.py`:
 
 - `BOUNCE_HALF_PERIOD = 8` — ticks between thrust poses (8 ≈ 150 bounces/min;
   try 10 for 120/min, 6 for 200/min).
-- **Torso `y`/`z` in pose tables are HIP offsets**, not stored values:
-  the generator (`fix_pose`) converts them with the pitch-arc compensation
-  `hip = torso + 12·(cos, sin)(pitch)` and moves leg pivots to the same hip
-  point — this is what keeps the torso attached to the legs at any pitch
-  (e.g. lying flat at pitch −90° needs stored torso +12/+12, not ±3).
-  The checker verifies waist=leg-pivot equality on every keyframe.
-- `TOP_A` / `TOP_B` / `BOTTOM_A` / `BOTTOM_B` — poses in degrees
-  (`pitch` = bend forward/back, `yaw` = turn, `roll` = sideways tilt,
-  `bend` = arm elbow bend, `y`/`z` = torso offsets in model units, 16 = 1 block).
+- **Pose tables use FILE sign conventions** (v3, FK-verified against the
+  built-in emotes): torso `pitch > 0` bends forward (−90 = lying on back);
+  limb `pitch < 0` swings forward; `bend` folds knees back (+) and elbows
+  forward (−); `roll` spreads right limbs with negative values.
+  Torso `y`/`z` are the desired **HIP offset** from the rest hip point
+  (hip renders at `(0, 12+y, z)`; bed top / floor = model `y = 0`, so a
+  player standing beside a bed has the bed top at `y = +9`).
+  `fix_pose()` places the torso pivot so the rendered hip lands exactly
+  there, attaches leg pivots to the hip point and shoulders/head to the
+  torso transform; limbs with a **`plant`** target are IK-solved so feet
+  and hands stay glued to the bed/floor while the hips thrust.
+  `check_compat.py` FK-verifies all of this from the generated files.
 - **Duration is endless**: every emote is `isLoop: true` with
   `returnTick = 12` and `endTick = 140`, where the pose at tick 140 is
   exactly pose A again — so the A/B bounce repeats seamlessly forever

@@ -30,14 +30,20 @@ segment): the bounce repeats until the player moves or cancels the emote.
 Install ONE flavour per role into  .minecraft/emotes/  (see README.md here).
 
 Tweak the choreography below and re-run:  python3 generate_emotes.py
-Rotations are in degrees (legacy) / Bedrock vectors (PAL):
-  pitch = bend forward/back, yaw = turn, roll = tilt sideways.
-IMPORTANT (realism fix): in the pose tables, torso "y"/"z" are the desired
-HIP offset from neutral (0 = hips at rest height), NOT the stored values.
-fix_pose() converts them to stored translations with the pitch-arc
-compensation (hip = torso + 12*(cos,sin)(pitch)) and moves the leg pivots
-to the same hip point, so the torso never detaches from the legs.
-Translations are model units (16 = 1 block); PAL uses blocks (offset /16).
+Rotations are in degrees.  Pose-table conventions (see the big comment
+above the tables): torso pitch > 0 bends forward; limb pitch < 0 swings
+forward; bend folds knees back (+) / elbows forward (-); torso "y"/"z"
+are the desired HIP offset from the rest hip point (0,12,0).
+IMPORTANT (v3 FK/IK): fix_pose() builds flat PAL-style bone transforms
+from the intent — the torso pivot is placed so the rendered hip point
+(12 below the pivot, on the pitch arc) lands exactly on the intent,
+leg pivots sit on the hip point, arms/head follow the torso transform —
+and IK-solves pitch/roll/bend for limbs with a "plant" target so feet
+and hands stay glued to the bed/floor during the thrust bounce.
+Legacy JSON stores absolute KAP-frame positions (inverse of PAL's
+PlayerAnimatorLoader conversion); PAL flavour stores blocks (/16).
+Audit everything (structure, FK contacts, slides, PAL parity, zips)
+with:  python3 check_compat.py
 """
 import copy
 import json
@@ -62,1025 +68,536 @@ STOP_TICK = END_TICK + 12              # fade back to standing after the emote i
 
 EASING = "inOutSine"
 
-# Neutral standing pose. Leg x/y are the model's rest pivots (like the
-# built-in "waving" emote) so the limbs don't snap when the emote starts.
-NEUTRAL = {
-    "torso":    {"pitch": 0, "yaw": 0, "roll": 0},
-    "rightLeg": {"pitch": 0, "roll": 0, "x": -1.9, "y": 12},
-    "leftLeg":  {"pitch": 0, "roll": 0, "x": 1.9, "y": 12},
-}
+# =====================================================================
+# POSE TABLES v3 (rewritten from v2 after FK review of the old tables)
+#
+# Conventions (FILE values, i.e. what goes into the JSON verbatim):
+#   torso pitch > 0  = bend forward; torso pitch -90 = lying on back,
+#                      head toward +Z, feet toward -Z, front facing up.
+#   limb pitch  < 0  = swing forward; > 0 = swing backward.
+#                      (calibrated on built-in emotes: point.json arm
+#                      pitch -89 = arm straight ahead; kazotsky kick
+#                      leg pitch -76 = leg kicked forward)
+#   bend adds to pitch for the distal segment: knee flexion (heel
+#   toward butt) is bend > 0, elbow flexion (forearm forward) bend < 0.
+#   roll: right limbs spread outward with roll < 0, left with roll > 0.
+#   torso "y"/"z" = desired HIP offset from the rest hip point (0,12,0):
+#   hip renders at (0, 12+y, z).  Bed top / floor that the player stands
+#   or lies on is model y = 0 in that player's frame (a standing player
+#   beside a bed therefore has the bed top at y = +9 in their frame).
+#   A limb may carry "plant": an absolute model-space target for the
+#   foot/hand.  fix_pose() IK-solves pitch+bend to hit it, so planted
+#   limbs do not slide when the hips thrust (pose B reuses the plant).
+# =====================================================================
 
-# --- TOP: lying on their back, hips rocking -------------------------------
-TOP_A = {  # resting point of the bounce
-    "torso":    {"pitch": -88, "yaw": 0, "roll": 0, "y": -3, "z": 0},
-    "head":     {"pitch": -10, "yaw": 0, "roll": 0},
-    "rightArm": {"pitch": -150, "roll": 18, "bend": 75},   # arm bent behind head
-    "leftArm":  {"pitch": -25, "roll": -20, "bend": 50},   # hand low on the belly
-    "rightLeg": {"pitch": 5, "roll": -12},
-    "leftLeg":  {"pitch": 5, "roll": 12},
-}
-TOP_B = {  # thrust: hips lift/rock forward, head thrown back
-    "torso":    {"pitch": -73, "yaw": 0, "roll": 0, "y": -2.1, "z": 2.4},
-    "head":     {"pitch": -27, "yaw": 0, "roll": -6},
-    "rightArm": {"pitch": -163, "roll": 24, "bend": 88},
-    "leftArm":  {"pitch": -38, "roll": -28, "bend": 65},
-    "rightLeg": {"pitch": 11, "roll": -17},
-    "leftLeg":  {"pitch": 11, "roll": 17},
-}
+def _limb(pitch=0.0, yaw=0.0, roll=0.0, bend=0.0, plant=None):
+    d = {"pitch": pitch, "yaw": yaw, "roll": roll, "bend": bend}
+    if plant is not None:
+        d["plant"] = plant
+    return d
 
-# --- BOTTOM: lying underneath, opposite phase to TOP ----------------------
-BOTTOM_A = {  # resting point (TOP is at B here)
-    "torso":    {"pitch": -89, "yaw": 0, "roll": 0, "y": -3.6, "z": 0},
-    "head":     {"pitch": -14, "yaw": 0, "roll": -10},
-    "rightArm": {"pitch": -168, "roll": 22, "bend": 90},   # gripping the headboard
-    "leftArm":  {"pitch": -162, "roll": -22, "bend": 85},
-    "rightLeg": {"pitch": 38, "roll": -30},                 # knees up, legs apart
-    "leftLeg":  {"pitch": 38, "roll": 30},
-}
-BOTTOM_B = {  # sunk/thrashed moment on each bounce
-    "torso":    {"pitch": -93, "yaw": 0, "roll": 0, "y": -4.3, "z": -1.2},
-    "head":     {"pitch": -24, "yaw": -7, "roll": 16},
-    "rightArm": {"pitch": -176, "roll": 30, "bend": 98},
-    "leftArm":  {"pitch": -170, "roll": -30, "bend": 93},
-    "rightLeg": {"pitch": 46, "roll": -36},
-    "leftLeg":  {"pitch": 46, "roll": 36},
-}
 
-# --- COUPLE pair: boyfriend on top, girlfriend underneath ------------------
-# Same tick grid as the Bed Scene pair (8-tick bounce, loop from tick 12),
-# so Top/Bottom and Boyfriend/Girlfriend can be mixed freely.
-BOY_A = {  # down, weight on straight arms planted beside her head
-    "torso":    {"pitch": -82, "yaw": 0, "roll": 0, "y": 0.8, "z": 0},
-    "head":     {"pitch": 22, "yaw": 0, "roll": 0},          # looking down at her
-    "rightArm": {"pitch": -88, "roll": 14, "bend": 12},
-    "leftArm":  {"pitch": -88, "roll": -14, "bend": 12},
-    "rightLeg": {"pitch": 42, "roll": -20, "bend": 35},      # knees bent, feet planted
-    "leftLeg":  {"pitch": 42, "roll": 20, "bend": 35},
-}
-BOY_B = {  # thrust: hips drive forward/up
-    "torso":    {"pitch": -68, "yaw": 0, "roll": 0, "y": 2.2, "z": 2.6},
-    "head":     {"pitch": 30, "yaw": 0, "roll": -5},
-    "rightArm": {"pitch": -96, "roll": 18, "bend": 22},
-    "leftArm":  {"pitch": -96, "roll": -18, "bend": 22},
-    "rightLeg": {"pitch": 52, "roll": -25, "bend": 48},
-    "leftLeg":  {"pitch": 52, "roll": 25, "bend": 48},
-}
+def _pose(tpitch=0, dy=0.0, dz=0.0, tyaw=0, troll=0,
+          hpitch=None, hyaw=0, hroll=0,
+          rArm=None, lArm=None, rLeg=None, lLeg=None):
+    if hpitch is None:
+        hpitch = tpitch
+    return {
+        "torso": {"pitch": tpitch, "yaw": tyaw, "roll": troll, "y": dy, "z": dz},
+        "head": {"pitch": hpitch, "yaw": hyaw, "roll": hroll},
+        "rightArm": rArm if rArm is not None else _limb(),
+        "leftArm": lArm if lArm is not None else _limb(),
+        "rightLeg": rLeg if rLeg is not None else _limb(),
+        "leftLeg": lLeg if lLeg is not None else _limb(),
+    }
 
-GIRL_A = {  # rising to meet him, head thrown back
-    "torso":    {"pitch": -94, "yaw": 0, "roll": 0, "y": -4.2, "z": -1},
-    "head":     {"pitch": -24, "yaw": 0, "roll": -14},
-    "rightArm": {"pitch": 58, "roll": 16, "bend": 82},       # arms wrapped around him
-    "leftArm":  {"pitch": 58, "roll": -16, "bend": 82},
-    "rightLeg": {"pitch": 72, "roll": -12, "bend": 64},      # legs raised, wrapped around him
-    "leftLeg":  {"pitch": 72, "roll": 12, "bend": 64},
-}
-GIRL_B = {  # sunk on each thrust, arching back
-    "torso":    {"pitch": -85, "yaw": 0, "roll": 0, "y": -3.3, "z": 1.4},
-    "head":     {"pitch": -8, "yaw": 6, "roll": 16},
-    "rightArm": {"pitch": 46, "roll": 24, "bend": 70},
-    "leftArm":  {"pitch": 46, "roll": -24, "bend": 70},
-    "rightLeg": {"pitch": 62, "roll": -9, "bend": 54},
-    "leftLeg":  {"pitch": 62, "roll": 9, "bend": 54},
-}
 
-# --- Position library: six more couple poses, two roles each ---------------
-# Convention (same as above): pose A at tick 12, pose B on the bounce at
-# tick 20, then A/B forever. Both roles hit A/B on the same ticks, so any
-# pair — even mixed across positions of the same family — stays in sync.
-# Roles: "her" = girlfriend-bottom variant, "him" = boyfriend-top variant.
+def _var(base, **kw):
+    """Pose B derived from pose A: hip/torso deltas + limb init overrides.
+    Plants are inherited, so planted feet/hands stay glued during thrust."""
+    p = copy.deepcopy(base)
+    for k, v in kw.items():
+        if k == "dy":
+            p["torso"]["y"] = round(p["torso"].get("y", 0) + v, 2)
+        elif k == "dz":
+            p["torso"]["z"] = round(p["torso"].get("z", 0) + v, 2)
+        elif k == "tpitch":
+            p["torso"]["pitch"] = p["torso"].get("pitch", 0) + v
+        elif k == "hpitch":
+            p["head"]["pitch"] = v
+        elif k == "hroll":
+            p["head"]["roll"] = v
+        elif k == "hyaw":
+            p["head"]["yaw"] = v
+        elif k in ("rightLeg", "leftLeg", "rightArm", "leftArm",
+                   "rLeg", "lLeg", "rArm", "lArm"):
+            p[{"rLeg": "rightLeg", "lLeg": "leftLeg",
+               "rArm": "rightArm", "lArm": "leftArm"}.get(k, k)].update(v)
+        else:
+            raise KeyError(k)
+    return p
 
-DOGGY_HER_A = {  # on all fours, hips down
-    "torso":    {"pitch": 52, "y": -1.6},
-    "head":     {"pitch": -32},
-    "rightArm": {"pitch": -72, "roll": 10, "bend": 18},
-    "leftArm":  {"pitch": -72, "roll": -10, "bend": 18},
-    "rightLeg": {"pitch": -48, "roll": -6, "bend": 88},   # kneeling, shins folded back
-    "leftLeg":  {"pitch": -48, "roll": 6, "bend": 88},
-}
-DOGGY_HER_B = {  # hips pushed up/back on his thrust
-    "torso":    {"pitch": 66, "y": -0.9, "z": 1.6},
-    "head":     {"pitch": -42, "roll": 6},
-    "rightArm": {"pitch": -84, "roll": 12, "bend": 26},
-    "leftArm":  {"pitch": -84, "roll": -12, "bend": 26},
-    "rightLeg": {"pitch": -58, "roll": -8, "bend": 96},
-    "leftLeg":  {"pitch": -58, "roll": 8, "bend": 96},
-}
-DOGGY_HIM_A = {  # kneeling upright behind her, leaning in
-    "torso":    {"pitch": -14, "y": -1.6},
-    "head":     {"pitch": 18},
-    "rightArm": {"pitch": 52, "roll": 12, "bend": 28},     # hands reaching to her hips/waist
-    "leftArm":  {"pitch": 52, "roll": -12, "bend": 28},
-    "rightLeg": {"pitch": 14, "roll": -8, "bend": 90},     # kneeling, thighs vertical
-    "leftLeg":  {"pitch": 14, "roll": 8, "bend": 90},
-}
-DOGGY_HIM_B = {  # thrust forward
-    "torso":    {"pitch": -26, "y": -0.9, "z": 2.4},
-    "head":     {"pitch": 24, "roll": -5},
-    "rightArm": {"pitch": 62, "roll": 15, "bend": 36},
-    "leftArm":  {"pitch": 62, "roll": -15, "bend": 36},
-    "rightLeg": {"pitch": 22, "roll": -10, "bend": 98},
-    "leftLeg":  {"pitch": 22, "roll": 10, "bend": 98},
-}
 
-COWGIRL_HER_A = {  # sitting astride facing him, hands on his chest
-    "torso":    {"pitch": -6, "y": -4.5},
-    "head":     {"pitch": -14},
-    "rightArm": {"pitch": 38, "roll": 10, "bend": 42},
-    "leftArm":  {"pitch": 38, "roll": -10, "bend": 42},
-    "rightLeg": {"pitch": 78, "roll": -34, "bend": 66},    # thighs wide, shins down his sides
-    "leftLeg":  {"pitch": 78, "roll": 34, "bend": 66},
-}
-COWGIRL_HER_B = {  # bouncing down
-    "torso":    {"pitch": 4, "y": -6.2, "z": 1.2},
-    "head":     {"pitch": -24, "roll": 5},
-    "rightArm": {"pitch": 46, "roll": 13, "bend": 52},
-    "leftArm":  {"pitch": 46, "roll": -13, "bend": 52},
-    "rightLeg": {"pitch": 84, "roll": -38, "bend": 74},
-    "leftLeg":  {"pitch": 84, "roll": 38, "bend": 74},
-}
-COWGIRL_HIM_A = {  # lying under her, hands on her hips
-    "torso":    {"pitch": -89, "y": -3.6},
-    "head":     {"pitch": -6},
-    "rightArm": {"pitch": -118, "roll": 24, "bend": 58},
-    "leftArm":  {"pitch": -118, "roll": -24, "bend": 58},
-    "rightLeg": {"pitch": 16, "roll": -16, "bend": 24},
-    "leftLeg":  {"pitch": 16, "roll": 16, "bend": 24},
-}
-COWGIRL_HIM_B = {  # lifting his hips into her bounce
-    "torso":    {"pitch": -82, "y": -2.6, "z": 1.8},
-    "head":     {"pitch": -14, "roll": -6},
-    "rightArm": {"pitch": -126, "roll": 28, "bend": 66},
-    "leftArm":  {"pitch": -126, "roll": -28, "bend": 66},
-    "rightLeg": {"pitch": 22, "roll": -19, "bend": 30},
-    "leftLeg":  {"pitch": 22, "roll": 19, "bend": 30},
-}
+NEUTRAL = _pose()
 
-REVCOWGIRL_HER_A = {  # sitting astride facing away, leaning back on him
-    "torso":    {"pitch": 14, "y": -4.5},
-    "head":     {"pitch": -34, "roll": -8},
-    "rightArm": {"pitch": -58, "roll": 16, "bend": 22},    # hands braced behind on his legs
-    "leftArm":  {"pitch": -58, "roll": -16, "bend": 22},
-    "rightLeg": {"pitch": 78, "roll": -34, "bend": 66},
-    "leftLeg":  {"pitch": 78, "roll": 34, "bend": 66},
-}
-REVCOWGIRL_HER_B = {  # bouncing, head thrown back toward him
-    "torso":    {"pitch": 22, "y": -6.2, "z": -1.2},
-    "head":     {"pitch": -44, "roll": 6},
-    "rightArm": {"pitch": -66, "roll": 18, "bend": 30},
-    "leftArm":  {"pitch": -66, "roll": -18, "bend": 30},
-    "rightLeg": {"pitch": 84, "roll": -38, "bend": 74},
-    "leftLeg":  {"pitch": 84, "roll": 38, "bend": 74},
-}
-REVCOWGIRL_HIM_A = {  # lying under her, looking along her back, hands on her thighs
-    "torso":    {"pitch": -89, "y": -3.6},
-    "head":     {"pitch": 18},
-    "rightArm": {"pitch": -112, "roll": 22, "bend": 52},
-    "leftArm":  {"pitch": -112, "roll": -22, "bend": 52},
-    "rightLeg": {"pitch": 16, "roll": -16, "bend": 24},
-    "leftLeg":  {"pitch": 16, "roll": 16, "bend": 24},
-}
-REVCOWGIRL_HIM_B = {
-    "torso":    {"pitch": -82, "y": -2.6, "z": 1.8},
-    "head":     {"pitch": 26, "roll": -6},
-    "rightArm": {"pitch": -120, "roll": 26, "bend": 60},
-    "leftArm":  {"pitch": -120, "roll": -26, "bend": 60},
-    "rightLeg": {"pitch": 22, "roll": -19, "bend": 30},
-    "leftLeg":  {"pitch": 22, "roll": 19, "bend": 30},
-}
+# --- Bed Scene: classic missionary pair -----------------------------------
+BOTTOM_A = _pose(tpitch=-90, dy=-9, hpitch=-78,
+    rLeg=_limb(-130, roll=-14, bend=95, plant=(4.5, 0.4, -5)),
+    lLeg=_limb(-130, roll=14, bend=95, plant=(-4.5, 0.4, -5)),
+    rArm=_limb(20, roll=-28, bend=-12, plant=(6.5, 0.5, 3)),
+    lArm=_limb(20, roll=28, bend=-12, plant=(-6.5, 0.5, 3)))
+BOTTOM_B = _var(BOTTOM_A, dy=-0.5, dz=-1.5, tpitch=-4, hpitch=-84, hroll=12)
 
-SPOON_HER_A = {  # front spoon, lying on her side facing away, head tucked
-    "torso":    {"pitch": -88, "roll": 72, "y": -3.2},
-    "head":     {"pitch": -12, "roll": -12},
-    "rightArm": {"pitch": 36, "roll": 14, "bend": 64},     # hugging her pillow/front arm
-    "leftArm":  {"pitch": 28, "roll": -10, "bend": 56},
-    "rightLeg": {"pitch": 36, "roll": -10, "bend": 48},
-    "leftLeg":  {"pitch": 32, "roll": 8, "bend": 44},
-}
-SPOON_HER_B = {  # pushing her hips back into him
-    "torso":    {"pitch": -88, "roll": 64, "y": -2.8, "z": -1.4},
-    "head":     {"pitch": -20, "roll": -18},
-    "rightArm": {"pitch": 44, "roll": 16, "bend": 72},
-    "leftArm":  {"pitch": 34, "roll": -12, "bend": 62},
-    "rightLeg": {"pitch": 44, "roll": -11, "bend": 58},
-    "leftLeg":  {"pitch": 40, "roll": 9, "bend": 54},
-}
-SPOON_HIM_A = {  # back spoon behind her, same side roll
-    "torso":    {"pitch": -88, "roll": 72, "y": -3},
-    "head":     {"pitch": -8, "roll": 10},
-    "rightArm": {"pitch": 48, "roll": 20, "bend": 78},     # arm around her waist
-    "leftArm":  {"pitch": -150, "roll": -14, "bend": 70},  # other arm tucked under his head
-    "rightLeg": {"pitch": 34, "roll": -8, "bend": 42},
-    "leftLeg":  {"pitch": 30, "roll": 6, "bend": 38},
-}
-SPOON_HIM_B = {  # gentle thrusting from behind
-    "torso":    {"pitch": -88, "roll": 80, "y": -2.6, "z": 2},
-    "head":     {"pitch": -14, "roll": 16},
-    "rightArm": {"pitch": 56, "roll": 23, "bend": 86},
-    "leftArm": {"pitch": -158, "roll": -16, "bend": 76},
-    "rightLeg": {"pitch": 42, "roll": -10, "bend": 52},
-    "leftLeg":  {"pitch": 38, "roll": 8, "bend": 48},
-}
+TOP_A = _pose(tpitch=66, dy=-5.4, hpitch=38,
+    rLeg=_limb(-28, roll=-10, bend=112, plant=(3.5, 0.9, 6)),
+    lLeg=_limb(-28, roll=10, bend=112, plant=(-3.5, 0.9, 6)),
+    rArm=_limb(-16, roll=-14, bend=-16, plant=(6.5, 0.4, -7)),
+    lArm=_limb(-16, roll=14, bend=-16, plant=(-6.5, 0.4, -7)))
+TOP_B = _var(TOP_A, dy=-1.0, dz=-2.0, tpitch=8, hpitch=46, hroll=-6)
 
-LOTUS_HIM_A = {  # sitting cross-legged upright, holding her on his lap
-    "torso":    {"pitch": -6, "y": -6},
-    "head":     {"pitch": 10},
-    "rightArm": {"pitch": 46, "roll": 18, "bend": 74},     # arms around her back
-    "leftArm":  {"pitch": 46, "roll": -18, "bend": 74},
-    "rightLeg": {"pitch": 76, "roll": -26, "bend": 104},   # crossed legs
-    "leftLeg":  {"pitch": 76, "roll": 26, "bend": 104},
-}
-LOTUS_HIM_B = {  # swaying with her bounce
-    "torso":    {"pitch": -2, "roll": 5, "y": -5.6, "z": 1},
-    "head":     {"pitch": 14, "roll": -8},
-    "rightArm": {"pitch": 52, "roll": 20, "bend": 80},
-    "leftArm": {"pitch": 52, "roll": -20, "bend": 80},
-    "rightLeg": {"pitch": 80, "roll": -28, "bend": 110},
-    "leftLeg": {"pitch": 80, "roll": 28, "bend": 110},
-}
-LOTUS_HER_A = {  # sitting on his lap facing him, arms round his neck
-    "torso":    {"pitch": 2, "y": -4.6},
-    "head":     {"pitch": -16, "roll": 12},
-    "rightArm": {"pitch": 66, "roll": 12, "bend": 84},
-    "leftArm":  {"pitch": 66, "roll": -12, "bend": 84},
-    "rightLeg": {"pitch": 58, "roll": -20, "bend": 78},    # legs wrapped around him
-    "leftLeg":  {"pitch": 58, "roll": 20, "bend": 78},
-}
-LOTUS_HER_B = {  # bouncing on his lap
-    "torso":    {"pitch": 10, "y": -6, "z": 1.4},
-    "head":     {"pitch": -26, "roll": -6},
-    "rightArm": {"pitch": 72, "roll": 14, "bend": 90},
-    "leftArm":  {"pitch": 72, "roll": -14, "bend": 90},
-    "rightLeg": {"pitch": 64, "roll": -23, "bend": 86},
-    "leftLeg": {"pitch": 64, "roll": 23, "bend": 86},
-}
+# --- Couple: boyfriend/girlfriend ------------------------------------------
+GIRL_A = _pose(tpitch=-90, dy=-9, hpitch=-74,
+    rLeg=_limb(-135, roll=-30, bend=85, plant=(4.5, 0.5, -5)),
+    lLeg=_limb(-135, roll=30, bend=85, plant=(-4.5, 0.5, -5)),
+    rArm=_limb(150, roll=-16, bend=-18, plant=(4.5, 0.5, 14.5)),
+    lArm=_limb(150, roll=16, bend=-18, plant=(-4.5, 0.5, 14.5)))
+GIRL_B = _var(GIRL_A, dy=-0.6, dz=-1.8, tpitch=-5, hpitch=-82, hroll=-10)
 
-STANDING_HER_A = {  # bent over, leaning hands on the bed/edge in front
-    "torso":    {"pitch": 48, "y": -1, "z": 1},
-    "head":     {"pitch": -36},                            # looking back up at him
-    "rightArm": {"pitch": -64, "roll": 10, "bend": 16},
-    "leftArm":  {"pitch": -64, "roll": -10, "bend": 16},
-    "rightLeg": {"pitch": -44, "roll": -7, "bend": 10},   # legs straight, countering torso
-    "leftLeg":  {"pitch": -44, "roll": 7, "bend": 10},
-}
-STANDING_HER_B = {  # hips pushed up/back into him
-    "torso":    {"pitch": 60, "y": -0.4, "z": 2},
-    "head":     {"pitch": -48, "roll": 6},
-    "rightArm": {"pitch": -76, "roll": 12, "bend": 22},
-    "leftArm":  {"pitch": -76, "roll": -12, "bend": 22},
-    "rightLeg": {"pitch": -54, "roll": -8, "bend": 14},
-    "leftLeg":  {"pitch": -54, "roll": 8, "bend": 14},
-}
-STANDING_HIM_A = {  # standing behind her, leaning over, hands on her waist
-    "torso":    {"pitch": -16},
-    "head":     {"pitch": 16},
-    "rightArm": {"pitch": 52, "roll": 14, "bend": 30},
-    "leftArm":  {"pitch": 52, "roll": -14, "bend": 30},
-    "rightLeg": {"pitch": 6, "roll": -9, "bend": 12},
-    "leftLeg":  {"pitch": 6, "roll": 9, "bend": 12},
-}
-STANDING_HIM_B = {  # thrusting forward
-    "torso":    {"pitch": -27, "z": 2.2},
-    "head":     {"pitch": 22, "roll": -5},
-    "rightArm": {"pitch": 60, "roll": 16, "bend": 38},
-    "leftArm":  {"pitch": 60, "roll": -16, "bend": 38},
-    "rightLeg": {"pitch": 10, "roll": -10, "bend": 18},
-    "leftLeg":  {"pitch": 10, "roll": 10, "bend": 18},
-}
+BOY_A = _pose(tpitch=58, dy=-5.4, hpitch=30,
+    rLeg=_limb(-24, roll=-10, bend=110, plant=(3.5, 0.9, 6.5)),
+    lLeg=_limb(-24, roll=10, bend=110, plant=(-3.5, 0.9, 6.5)),
+    rArm=_limb(-8, roll=-12, bend=-6, plant=(6.5, 0.4, -6)),
+    lArm=_limb(-8, roll=12, bend=-6, plant=(-6.5, 0.4, -6)))
+BOY_B = _var(BOY_A, dy=-1.0, dz=-2.2, tpitch=9, hpitch=40)
 
-LEGSUP_HER_A = {  # on her back, legs straight up, gripping the headboard/sheets
-    "torso":    {"pitch": -89, "y": -3.8},
-    "head":     {"pitch": -18, "roll": -8},
-    "rightArm": {"pitch": -168, "roll": 20, "bend": 88},
-    "leftArm":  {"pitch": -168, "roll": -20, "bend": 88},
-    "rightLeg": {"pitch": 82, "roll": -10, "bend": 18},
-    "leftLeg":  {"pitch": 82, "roll": 10, "bend": 18},
-}
-LEGSUP_HER_B = {  # legs pressed down toward her chest on his thrust
-    "torso":    {"pitch": -93, "y": -4.4, "z": -1},
-    "head":     {"pitch": -26, "roll": 12},
-    "rightArm": {"pitch": -168, "roll": 24, "bend": 96},
-    "leftArm":  {"pitch": -168, "roll": -24, "bend": 96},
-    "rightLeg": {"pitch": 96, "roll": -13, "bend": 34},
-    "leftLeg":  {"pitch": 96, "roll": 13, "bend": 34},
-}
-LEGSUP_HIM_A = {  # on top in a support plank between her raised legs
-    "torso":    {"pitch": -82, "y": 0.6},
-    "head":     {"pitch": 20},
-    "rightArm": {"pitch": -90, "roll": 14, "bend": 10},
-    "leftArm":  {"pitch": -90, "roll": -14, "bend": 10},
-    "rightLeg": {"pitch": 40, "roll": -18, "bend": 38},
-    "leftLeg":  {"pitch": 40, "roll": 18, "bend": 38},
-}
-LEGSUP_HIM_B = {  # driving down/forward
-    "torso":    {"pitch": -70, "y": 2, "z": 2.4},
-    "head":     {"pitch": 28, "roll": -5},
-    "rightArm": {"pitch": -98, "roll": 17, "bend": 20},
-    "leftArm":  {"pitch": -98, "roll": -17, "bend": 20},
-    "rightLeg": {"pitch": 50, "roll": -22, "bend": 48},
-    "leftLeg":  {"pitch": 50, "roll": 22, "bend": 48},
-}
+# --- Doggy ------------------------------------------------------------------
+DOGGY_HER_A = _pose(tpitch=72, dy=-5.2, hpitch=30,
+    rLeg=_limb(-18, roll=-8, bend=102, plant=(3.2, 0.9, 5.5)),
+    lLeg=_limb(-18, roll=8, bend=102, plant=(-3.2, 0.9, 5.5)),
+    rArm=_limb(-6, roll=-10, bend=-34, plant=(5.5, 0.4, -8.5)),
+    lArm=_limb(-6, roll=10, bend=-34, plant=(-5.5, 0.4, -8.5)))
+DOGGY_HER_B = _var(DOGGY_HER_A, dy=0.6, dz=1.8, tpitch=6, hpitch=38, hroll=6)
 
-FACE2FACE_HER_A = {  # on her side facing him (rolled +, he rolls -)
-    "torso":    {"pitch": -88, "roll": 72, "y": -3.2},
-    "head":     {"pitch": -6, "roll": 14},
-    "rightArm": {"pitch": 44, "roll": 16, "bend": 66},     # reaching around him
-    "leftArm":  {"pitch": 52, "roll": -12, "bend": 74},
-    "rightLeg": {"pitch": 42, "roll": -12, "bend": 62},    # legs intertwined with his
-    "leftLeg":  {"pitch": 38, "roll": 10, "bend": 58},
-}
-FACE2FACE_HER_B = {  # rolling into him
-    "torso":    {"pitch": -88, "roll": 82, "y": -2.9, "z": 1.2},
-    "head":     {"pitch": -12, "roll": 20},
-    "rightArm": {"pitch": 52, "roll": 18, "bend": 74},
-    "leftArm":  {"pitch": 60, "roll": -14, "bend": 82},
-    "rightLeg": {"pitch": 50, "roll": -14, "bend": 72},
-    "leftLeg":  {"pitch": 46, "roll": 12, "bend": 68},
-}
-FACE2FACE_HIM_A = {  # on his side facing her (mirror roll)
-    "torso":    {"pitch": -88, "roll": -72, "y": -3},
-    "head":     {"pitch": -6, "roll": -14},
-    "rightArm": {"pitch": 44, "roll": -16, "bend": 66},
-    "leftArm":  {"pitch": 52, "roll": 12, "bend": 74},
-    "rightLeg": {"pitch": 42, "roll": 12, "bend": 62},
-    "leftLeg":  {"pitch": 38, "roll": -10, "bend": 58},
-}
-FACE2FACE_HIM_B = {  # rolling into her
-    "torso":    {"pitch": -88, "roll": -82, "y": -2.7, "z": 1.2},
-    "head":     {"pitch": -12, "roll": -20},
-    "rightArm": {"pitch": 52, "roll": -18, "bend": 74},
-    "leftArm":  {"pitch": 60, "roll": 14, "bend": 82},
-    "rightLeg": {"pitch": 50, "roll": 14, "bend": 72},
-    "leftLeg":  {"pitch": 46, "roll": -12, "bend": 68},
-}
+DOGGY_HIM_A = _pose(tpitch=18, dy=-5.4, hpitch=2,
+    rLeg=_limb(-14, roll=-8, bend=106, plant=(3.5, 0.9, 5.5)),
+    lLeg=_limb(-14, roll=8, bend=106, plant=(-3.5, 0.9, 5.5)),
+    rArm=_limb(-26, roll=-12, bend=-20, plant=(4.5, 7.0, -7)),
+    lArm=_limb(-26, roll=12, bend=-20, plant=(-4.5, 7.0, -7)))
+DOGGY_HIM_B = _var(DOGGY_HIM_A, dy=0.4, dz=-1.8, tpitch=7, hpitch=10)
 
-LAP_HIM_A = {  # sitting on the bed edge, legs dangling, holding her on his lap
-    "torso":    {"pitch": -4, "y": -4},
-    "head":     {"pitch": 8},
-    "rightArm": {"pitch": 48, "roll": 14, "bend": 40},     # hands at her waist
-    "leftArm":  {"pitch": 48, "roll": -14, "bend": 40},
-    "rightLeg": {"pitch": 84, "roll": -10, "bend": 82},    # thigh forward, shin hanging down
-    "leftLeg":  {"pitch": 84, "roll": 10, "bend": 82},
-}
-LAP_HIM_B = {  # lifting her with the bounce
-    "torso":    {"pitch": 0, "roll": 4, "y": -3.6, "z": 1},
-    "head":     {"pitch": 12, "roll": -6},
-    "rightArm": {"pitch": 54, "roll": 16, "bend": 48},
-    "leftArm":  {"pitch": 54, "roll": -16, "bend": 48},
-    "rightLeg": {"pitch": 88, "roll": -12, "bend": 88},
-    "leftLeg":  {"pitch": 88, "roll": 12, "bend": 88},
-}
-LAP_HER_A = {  # sitting on his lap facing the same way, leaning back on his chest
-    "torso":    {"pitch": 12, "y": -5.2},
-    "head":     {"pitch": -26, "roll": 10},
-    "rightArm": {"pitch": -42, "roll": 18, "bend": 72},    # arms back around his neck
-    "leftArm":  {"pitch": -42, "roll": -18, "bend": 72},
-    "rightLeg": {"pitch": 66, "roll": -18, "bend": 84},    # legs dangling astride his lap
-    "leftLeg":  {"pitch": 66, "roll": 18, "bend": 84},
-}
-LAP_HER_B = {  # bouncing on his lap
-    "torso":    {"pitch": 18, "y": -6.4, "z": -1},
-    "head":     {"pitch": -36, "roll": -6},
-    "rightArm": {"pitch": -50, "roll": 20, "bend": 80},
-    "leftArm":  {"pitch": -50, "roll": -20, "bend": 80},
-    "rightLeg": {"pitch": 72, "roll": -21, "bend": 92},
-    "leftLeg":  {"pitch": 72, "roll": 21, "bend": 92},
-}
+# --- Cowgirl ---------------------------------------------------------------
+COWGIRL_HER_A = _pose(tpitch=12, dy=-4.5, hpitch=0,
+    rLeg=_limb(-55, roll=-20, bend=78, plant=(6.5, 0.4, -1)),
+    lLeg=_limb(-55, roll=20, bend=78, plant=(-6.5, 0.4, -1)),
+    rArm=_limb(-32, roll=-8, bend=-32, plant=(3.5, 6.5, -6)),
+    lArm=_limb(-32, roll=8, bend=-32, plant=(-3.5, 6.5, -6)))
+COWGIRL_HER_B = _var(COWGIRL_HER_A, dy=-0.9, dz=1.2, tpitch=7, hpitch=8)
 
-EDGE_HER_A = {  # on her back at the bed edge, hips at the edge, shins hanging, legs spread
-    "torso":    {"pitch": -89, "y": -3.8},
-    "head":     {"pitch": -28},
-    "rightArm": {"pitch": -64, "roll": 22, "bend": 24},    # gripping the edge by her sides
-    "leftArm":  {"pitch": -64, "roll": -22, "bend": 24},
-    "rightLeg": {"pitch": 6, "roll": -22, "bend": 86},
-    "leftLeg":  {"pitch": 6, "roll": 22, "bend": 86},
-}
-EDGE_HER_B = {  # arching up into him
-    "torso":    {"pitch": -93, "y": -4.3, "z": -1.2},
-    "head":     {"pitch": -38, "roll": 8},
-    "rightArm": {"pitch": -72, "roll": 26, "bend": 32},
-    "leftArm":  {"pitch": -72, "roll": -26, "bend": 32},
-    "rightLeg": {"pitch": 12, "roll": -26, "bend": 94},
-    "leftLeg":  {"pitch": 12, "roll": 26, "bend": 94},
-}
-EDGE_HIM_A = {  # standing at the bed edge facing her, leaning over her hips
-    "torso":    {"pitch": -24, "z": 0.5},
-    "head":     {"pitch": 20},
-    "rightArm": {"pitch": 56, "roll": 16, "bend": 26},
-    "leftArm":  {"pitch": 56, "roll": -16, "bend": 26},
-    "rightLeg": {"pitch": 4, "roll": -10, "bend": 10},
-    "leftLeg":  {"pitch": 4, "roll": 10, "bend": 10},
-}
-EDGE_HIM_B = {  # thrusting down/forward
-    "torso":    {"pitch": -33, "z": 2.4},
-    "head":     {"pitch": 26, "roll": -5},
-    "rightArm": {"pitch": 64, "roll": 18, "bend": 34},
-    "leftArm":  {"pitch": 64, "roll": -18, "bend": 34},
-    "rightLeg": {"pitch": 8, "roll": -11, "bend": 16},
-    "leftLeg":  {"pitch": 8, "roll": 11, "bend": 16},
-}
+COWGIRL_HIM_A = _pose(tpitch=-90, dy=-9, hpitch=-80,
+    rLeg=_limb(-82, roll=-24, bend=12, plant=(5, 0.4, -10.5)),
+    lLeg=_limb(-82, roll=24, bend=12, plant=(-5, 0.4, -10.5)),
+    rArm=_limb(-115, roll=-10, bend=-25, plant=(5.5, 5.5, -1.5)),
+    lArm=_limb(-115, roll=10, bend=-25, plant=(-5.5, 5.5, -1.5)))
+COWGIRL_HIM_B = _var(COWGIRL_HIM_A, dy=0.7, dz=-0.8, tpitch=5, hpitch=-74)
 
-PRONE_HER_A = {  # lying face-down, legs spread froggy-style
-    "torso":    {"pitch": 88, "y": -2.6},
-    "head":     {"pitch": -34},
-    "rightArm": {"pitch": 58, "roll": 8, "bend": 82},      # arms folded in front
-    "leftArm":  {"pitch": 58, "roll": -8, "bend": 82},
-    "rightLeg": {"pitch": 8, "roll": -28, "bend": 68},
-    "leftLeg":  {"pitch": 8, "roll": 28, "bend": 68},
-}
-PRONE_HER_B = {  # hips rolling up into him
-    "torso":    {"pitch": 80, "roll": -8, "y": -2.2, "z": 1.6},
-    "head":     {"pitch": -44, "roll": 10},
-    "rightArm": {"pitch": 64, "roll": 10, "bend": 88},
-    "leftArm":  {"pitch": 64, "roll": -10, "bend": 88},
-    "rightLeg": {"pitch": 12, "roll": -32, "bend": 76},
-    "leftLeg":  {"pitch": 12, "roll": 32, "bend": 76},
-}
-PRONE_HIM_A = {  # kneeling behind her, leaning low over her back
-    "torso":    {"pitch": 28, "y": -1.8},
-    "head":     {"pitch": -16},
-    "rightArm": {"pitch": -58, "roll": 14, "bend": 20},
-    "leftArm":  {"pitch": -58, "roll": -14, "bend": 20},
-    "rightLeg": {"pitch": -24, "roll": -9, "bend": 90},    # kneeling
-    "leftLeg":  {"pitch": -24, "roll": 9, "bend": 90},
-}
-PRONE_HIM_B = {  # thrusting forward over her
-    "torso":    {"pitch": 40, "y": -1.2, "z": 2.2},
-    "head":     {"pitch": -24, "roll": -5},
-    "rightArm": {"pitch": -68, "roll": 16, "bend": 28},
-    "leftArm":  {"pitch": -68, "roll": -16, "bend": 28},
-    "rightLeg": {"pitch": -32, "roll": -10, "bend": 98},
-    "leftLeg":  {"pitch": -32, "roll": 10, "bend": 98},
-}
+# --- Reverse cowgirl --------------------------------------------------------
+REVCOWGIRL_HER_A = _pose(tpitch=-14, dy=-4.8, hpitch=-34,
+    rLeg=_limb(-55, roll=-20, bend=78, plant=(6.5, 0.4, -1)),
+    lLeg=_limb(-55, roll=20, bend=78, plant=(-6.5, 0.4, -1)),
+    rArm=_limb(25, roll=-18, bend=-16, plant=(5.5, 5.5, 2.5)),
+    lArm=_limb(25, roll=18, bend=-16, plant=(-5.5, 5.5, 2.5)))
+REVCOWGIRL_HER_B = _var(REVCOWGIRL_HER_A, dy=-0.7, dz=1.0, tpitch=-6, hpitch=-42, hroll=8)
 
-WALL_HER_A = {  # standing facing him, one leg raised wrapped around his waist
-    "torso":    {"pitch": -6, "y": -0.6},
-    "head":     {"pitch": -14, "roll": 8},
-    "rightArm": {"pitch": 64, "roll": 12, "bend": 84},     # arms round his neck
-    "leftArm":  {"pitch": 64, "roll": -12, "bend": 84},
-    "rightLeg": {"pitch": 2, "roll": -4, "bend": 6},       # standing leg
-    "leftLeg":  {"pitch": 84, "roll": -12, "bend": 74},    # raised leg around him
-}
-WALL_HER_B = {  # bouncing with leg wrapped tighter
-    "torso":    {"pitch": 0, "y": -1.4, "z": 1},
-    "head":     {"pitch": -22, "roll": -6},
-    "rightArm": {"pitch": 70, "roll": 14, "bend": 90},
-    "leftArm":  {"pitch": 70, "roll": -14, "bend": 90},
-    "rightLeg": {"pitch": 4, "roll": -5, "bend": 10},
-    "leftLeg":  {"pitch": 90, "roll": -14, "bend": 82},
-}
-WALL_HIM_A = {  # standing facing her, hands supporting her raised leg/waist
-    "torso":    {"pitch": -10},
-    "head":     {"pitch": 12},
-    "rightArm": {"pitch": 50, "roll": 12, "bend": 34},
-    "leftArm":  {"pitch": 50, "roll": -12, "bend": 34},
-    "rightLeg": {"pitch": 4, "roll": -10, "bend": 12},
-    "leftLeg":  {"pitch": 4, "roll": 10, "bend": 12},
-}
-WALL_HIM_B = {  # thrusting up into her
-    "torso":    {"pitch": -18, "z": 1.8},
-    "head":     {"pitch": 18, "roll": -5},
-    "rightArm": {"pitch": 58, "roll": 14, "bend": 42},
-    "leftArm":  {"pitch": 58, "roll": -14, "bend": 42},
-    "rightLeg": {"pitch": 8, "roll": -11, "bend": 18},
-    "leftLeg":  {"pitch": 8, "roll": 11, "bend": 18},
-}
+REVCOWGIRL_HIM_A = _pose(tpitch=-90, dy=-9, hpitch=-82,
+    rLeg=_limb(-82, roll=-24, bend=12, plant=(5, 0.4, -10.5)),
+    lLeg=_limb(-82, roll=24, bend=12, plant=(-5, 0.4, -10.5)),
+    rArm=_limb(-112, roll=-10, bend=-30, plant=(5, 5.5, -1.5)),
+    lArm=_limb(-112, roll=10, bend=-30, plant=(-5, 5.5, -1.5)))
+REVCOWGIRL_HIM_B = _var(REVCOWGIRL_HIM_A, dy=0.6, tpitch=4, hpitch=-76)
 
-# --- More positions (16 pairs) ----------------------------------------------
-# Shared height anchors so partners line up exactly ("ровно") when both use
-# the placement from emotes/README.md — verified by check_compat.py:
-#   supine bottom torso y = -3.8, stacked top torso y = +1.2 (delta 5.0),
-#   kneeling hip y = -1.6, sitting hip y = -5, standing hip y = 0.
-# Timing is identical for every emote in the file: A@12, B@20, A@28, ...
+# --- Spoon (side-lying, him behind) -----------------------------------------
+SPOON_HER_A = _pose(tpitch=-88, tyaw=90, dy=-7.4, hpitch=-74, hyaw=90,
+    rLeg=_limb(-52, roll=-8, bend=84, plant=(3.0, 0.5, -3)),
+    lLeg=_limb(-38, roll=8, bend=96, plant=(-3.0, 0.5, -2)),
+    rArm=_limb(-15, roll=-10, bend=-20, plant=(2.5, 0.4, 3.5)),
+    lArm=_limb(-40, roll=15, bend=-50, plant=(-2, 5, 1)))
+SPOON_HER_B = _var(SPOON_HER_A, dy=-0.3, dz=1.4, tpitch=-3)
 
-DEEP_HER_A = {  # legs pressed to chest
-    "torso":    {"pitch": -90, "y": -3.8},
-    "head":     {"pitch": -20, "roll": -8},
-    "rightArm": {"pitch": -165, "roll": 20, "bend": 90},
-    "leftArm":  {"pitch": -165, "roll": -20, "bend": 90},
-    "rightLeg": {"pitch": 108, "roll": -10, "bend": 128},
-    "leftLeg":  {"pitch": 108, "roll": 10, "bend": 128},
-}
-DEEP_HER_B = {
-    "torso":    {"pitch": -94, "y": -4.4, "z": -1},
-    "head":     {"pitch": -28, "roll": 12},
-    "rightArm": {"pitch": -166, "roll": 24, "bend": 98},
-    "leftArm":  {"pitch": -166, "roll": -24, "bend": 98},
-    "rightLeg": {"pitch": 116, "roll": -12, "bend": 136},
-    "leftLeg":  {"pitch": 116, "roll": 12, "bend": 136},
-}
-DEEP_HIM_A = {  # stacked plank 5.0 above her plane
-    "torso":    {"pitch": -80, "y": 1.2},
-    "head":     {"pitch": 22},
-    "rightArm": {"pitch": -88, "roll": 14, "bend": 12},
-    "leftArm":  {"pitch": -88, "roll": -14, "bend": 12},
-    "rightLeg": {"pitch": 44, "roll": -20, "bend": 42},
-    "leftLeg":  {"pitch": 44, "roll": 20, "bend": 42},
-}
-DEEP_HIM_B = {
-    "torso":    {"pitch": -68, "y": 2.2, "z": 2.4},
-    "head":     {"pitch": 30, "roll": -5},
-    "rightArm": {"pitch": -97, "roll": 17, "bend": 22},
-    "leftArm":  {"pitch": -97, "roll": -17, "bend": 22},
-    "rightLeg": {"pitch": 54, "roll": -24, "bend": 52},
-    "leftLeg":  {"pitch": 54, "roll": 24, "bend": 52},
-}
+SPOON_HIM_A = _pose(tpitch=-88, tyaw=90, dy=-7.4, hpitch=-74, hyaw=90,
+    rLeg=_limb(-58, roll=-8, bend=72, plant=(3.0, 0.8, -3.5)),
+    lLeg=_limb(-76, roll=8, bend=30, plant=(-3.2, 0.6, -6)),
+    rArm=_limb(-25, roll=-10, bend=-30, plant=(3, 1, 2)),
+    lArm=_limb(-40, roll=15, bend=-50, plant=(-2, 5, 1)))
+SPOON_HIM_B = _var(SPOON_HIM_A, dy=0.3, dz=-1.4, tpitch=3)
 
-SCISSORS_HER_A = {  # one leg up-out, one low-out (scissors)
-    "torso":    {"pitch": -89, "y": -3.8},
-    "head":     {"pitch": -14, "roll": -10},
-    "rightArm": {"pitch": -160, "roll": 18, "bend": 85},
-    "leftArm":  {"pitch": -160, "roll": -18, "bend": 85},
-    "rightLeg": {"pitch": 85, "roll": -38, "bend": 25},
-    "leftLeg":  {"pitch": 10, "roll": 18, "bend": 35},
-}
-SCISSORS_HER_B = {
-    "torso":    {"pitch": -93, "y": -4.3, "z": -1},
-    "head":     {"pitch": -24, "roll": 14},
-    "rightArm": {"pitch": -168, "roll": 22, "bend": 93},
-    "leftArm":  {"pitch": -168, "roll": -22, "bend": 93},
-    "rightLeg": {"pitch": 94, "roll": -42, "bend": 34},
-    "leftLeg":  {"pitch": 16, "roll": 22, "bend": 44},
-}
-SCISSORS_HIM_A = {
-    "torso":    {"pitch": -82, "y": 1.2},
-    "head":     {"pitch": 20},
-    "rightArm": {"pitch": -90, "roll": 16, "bend": 12},
-    "leftArm":  {"pitch": -90, "roll": -16, "bend": 12},
-    "rightLeg": {"pitch": 30, "roll": -26, "bend": 30},
-    "leftLeg":  {"pitch": 30, "roll": 26, "bend": 30},
-}
-SCISSORS_HIM_B = {
-    "torso":    {"pitch": -70, "y": 2.1, "z": 2.2},
-    "head":     {"pitch": 28, "roll": -5},
-    "rightArm": {"pitch": -98, "roll": 19, "bend": 22},
-    "leftArm":  {"pitch": -98, "roll": -19, "bend": 22},
-    "rightLeg": {"pitch": 38, "roll": -30, "bend": 38},
-    "leftLeg":  {"pitch": 38, "roll": 30, "bend": 38},
-}
+# --- Lotus ------------------------------------------------------------------
+LOTUS_HIM_A = _pose(tpitch=-4, dy=-8.5, hpitch=4,
+    rLeg=_limb(-75, roll=-38, bend=140),
+    lLeg=_limb(-75, roll=38, bend=140),
+    rArm=_limb(-34, roll=-10, bend=-30, plant=(4.2, 4.5, -5)),
+    lArm=_limb(-34, roll=10, bend=-30, plant=(-4.2, 4.5, -5)))
+LOTUS_HIM_B = _var(LOTUS_HIM_A, dy=0.3, tpitch=-5, hroll=5)
 
-STANDINGDOGGY_HER_A = {  # standing bent over, hands on her own knees
-    "torso":    {"pitch": 58, "y": -0.8},
-    "head":     {"pitch": -38},
-    "rightArm": {"pitch": -55, "roll": 8, "bend": 35},
-    "leftArm":  {"pitch": -55, "roll": -8, "bend": 35},
-    "rightLeg": {"pitch": -52, "roll": -7, "bend": 12},
-    "leftLeg":  {"pitch": -52, "roll": 7, "bend": 12},
-}
-STANDINGDOGGY_HER_B = {
-    "torso":    {"pitch": 68, "y": -0.2, "z": 1.8},
-    "head":     {"pitch": -45, "roll": 6},
-    "rightArm": {"pitch": -64, "roll": 10, "bend": 44},
-    "leftArm":  {"pitch": -64, "roll": -10, "bend": 44},
-    "rightLeg": {"pitch": -60, "roll": -8, "bend": 18},
-    "leftLeg":  {"pitch": -60, "roll": 8, "bend": 18},
-}
-STANDINGDOGGY_HIM_A = {  # standing behind, hands on her hips
-    "torso":    {"pitch": -18},
-    "head":     {"pitch": 18},
-    "rightArm": {"pitch": 54, "roll": 13, "bend": 30},
-    "leftArm":  {"pitch": 54, "roll": -13, "bend": 30},
-    "rightLeg": {"pitch": 6, "roll": -9, "bend": 14},
-    "leftLeg":  {"pitch": 6, "roll": 9, "bend": 14},
-}
-STANDINGDOGGY_HIM_B = {
-    "torso":    {"pitch": -28, "z": 2.3},
-    "head":     {"pitch": 24, "roll": -5},
-    "rightArm": {"pitch": 62, "roll": 15, "bend": 40},
-    "leftArm":  {"pitch": 62, "roll": -15, "bend": 40},
-    "rightLeg": {"pitch": 10, "roll": -10, "bend": 20},
-    "leftLeg":  {"pitch": 10, "roll": 10, "bend": 20},
-}
+LOTUS_HER_A = _pose(tpitch=16, dy=-4.8, hpitch=30,
+    rLeg=_limb(-60, roll=-36, bend=106, plant=(5, 0.4, 0)),
+    lLeg=_limb(-60, roll=36, bend=106, plant=(-5, 0.4, 0)),
+    rArm=_limb(-92, roll=-16, bend=-58, plant=(3.2, 10.5, 2.5)),
+    lArm=_limb(-92, roll=16, bend=-58, plant=(-3.2, 10.5, 2.5)))
+LOTUS_HER_B = _var(LOTUS_HER_A, dy=-0.7, dz=1.0, tpitch=6, hpitch=36)
 
-COWGIRLLEAN_HER_A = {  # astride, leaning far forward over him, hands by his head
-    "torso":    {"pitch": 38, "y": -5},
-    "head":     {"pitch": 18},
-    "rightArm": {"pitch": 18, "roll": 18, "bend": 15},
-    "leftArm":  {"pitch": 18, "roll": -18, "bend": 15},
-    "rightLeg": {"pitch": 76, "roll": -32, "bend": 62},
-    "leftLeg":  {"pitch": 76, "roll": 32, "bend": 62},
-}
-COWGIRLLEAN_HER_B = {
-    "torso":    {"pitch": 48, "y": -6, "z": 1.6},
-    "head":     {"pitch": 26, "roll": 5},
-    "rightArm": {"pitch": 26, "roll": 20, "bend": 22},
-    "leftArm":  {"pitch": 26, "roll": -20, "bend": 22},
-    "rightLeg": {"pitch": 82, "roll": -36, "bend": 70},
-    "leftLeg":  {"pitch": 82, "roll": 36, "bend": 70},
-}
-COWGIRLLEAN_HIM_A = {  # lying under her
-    "torso":    {"pitch": -89, "y": -3.8},
-    "head":     {"pitch": -8},
-    "rightArm": {"pitch": -118, "roll": 24, "bend": 58},
-    "leftArm":  {"pitch": -118, "roll": -24, "bend": 58},
-    "rightLeg": {"pitch": 16, "roll": -16, "bend": 24},
-    "leftLeg":  {"pitch": 16, "roll": 16, "bend": 24},
-}
-COWGIRLLEAN_HIM_B = {
-    "torso":    {"pitch": -83, "y": -2.8, "z": 1.8},
-    "head":     {"pitch": -16, "roll": -6},
-    "rightArm": {"pitch": -126, "roll": 28, "bend": 66},
-    "leftArm":  {"pitch": -126, "roll": -28, "bend": 66},
-    "rightLeg": {"pitch": 22, "roll": -19, "bend": 30},
-    "leftLeg":  {"pitch": 22, "roll": 19, "bend": 30},
-}
+# --- Standing by the bed (floor frame; bed top y=+9) ------------------------
+STANDING_HER_A = _pose(tpitch=52, dy=0, hpitch=22,
+    rLeg=_limb(8, roll=-6, bend=5, plant=(3, 0.3, 1.2)),
+    lLeg=_limb(8, roll=6, bend=5, plant=(-3, 0.3, 1.2)),
+    rArm=_limb(-34, roll=-10, bend=-22, plant=(5, 9.3, -9)),
+    lArm=_limb(-34, roll=10, bend=-22, plant=(-5, 9.3, -9)))
+STANDING_HER_B = _var(STANDING_HER_A, dy=-0.5, dz=1.6, tpitch=7, hpitch=28)
 
-REVLEAN_HER_A = {  # astride facing away, leaning back, hands planted behind
-    "torso":    {"pitch": -28, "y": -5},
-    "head":     {"pitch": -40},
-    "rightArm": {"pitch": -78, "roll": 16, "bend": 18},
-    "leftArm":  {"pitch": -78, "roll": -16, "bend": 18},
-    "rightLeg": {"pitch": 76, "roll": -32, "bend": 62},
-    "leftLeg":  {"pitch": 76, "roll": 32, "bend": 62},
-}
-REVLEAN_HER_B = {
-    "torso":    {"pitch": -38, "y": -5.8, "z": -1.4},
-    "head":     {"pitch": -45, "roll": 6},
-    "rightArm": {"pitch": -86, "roll": 18, "bend": 26},
-    "leftArm":  {"pitch": -86, "roll": -18, "bend": 26},
-    "rightLeg": {"pitch": 82, "roll": -36, "bend": 70},
-    "leftLeg":  {"pitch": 82, "roll": 36, "bend": 70},
-}
-REVLEAN_HIM_A = {
-    "torso":    {"pitch": -89, "y": -3.8},
-    "head":     {"pitch": 24},
-    "rightArm": {"pitch": -112, "roll": 22, "bend": 52},
-    "leftArm":  {"pitch": -112, "roll": -22, "bend": 52},
-    "rightLeg": {"pitch": 16, "roll": -16, "bend": 24},
-    "leftLeg":  {"pitch": 16, "roll": 16, "bend": 24},
-}
-REVLEAN_HIM_B = {
-    "torso":    {"pitch": -83, "y": -2.8, "z": 1.8},
-    "head":     {"pitch": 32, "roll": -6},
-    "rightArm": {"pitch": -120, "roll": 26, "bend": 60},
-    "leftArm":  {"pitch": -120, "roll": -26, "bend": 60},
-    "rightLeg": {"pitch": 22, "roll": -19, "bend": 30},
-    "leftLeg":  {"pitch": 22, "roll": 19, "bend": 30},
-}
+STANDING_HIM_A = _pose(tpitch=16, dy=0, hpitch=2,
+    rLeg=_limb(6, roll=-7, bend=4, plant=(3.2, 0.3, 2.2)),
+    lLeg=_limb(2, roll=7, bend=4, plant=(-3.2, 0.3, -0.5)),
+    rArm=_limb(-28, roll=-12, bend=-18, plant=(4.5, 11, -5)),
+    lArm=_limb(-28, roll=12, bend=-18, plant=(-4.5, 11, -5)))
+STANDING_HIM_B = _var(STANDING_HIM_A, dy=-0.4, dz=-1.8, tpitch=7, hpitch=8)
 
-SPOONREV_HER_A = {  # behind him, spooning from behind (side roll +72)
-    "torso":    {"pitch": -88, "roll": 72, "y": -3.2},
-    "head":     {"pitch": -10, "roll": 12},
-    "rightArm": {"pitch": 48, "roll": 20, "bend": 78},     # arm around him
-    "leftArm":  {"pitch": -150, "roll": -14, "bend": 70},
-    "rightLeg": {"pitch": 34, "roll": -8, "bend": 44},
-    "leftLeg":  {"pitch": 30, "roll": 6, "bend": 40},
-}
-SPOONREV_HER_B = {
-    "torso":    {"pitch": -88, "roll": 80, "y": -2.7, "z": 2},
-    "head":     {"pitch": -16, "roll": 18},
-    "rightArm": {"pitch": 56, "roll": 23, "bend": 86},
-    "leftArm":  {"pitch": -158, "roll": -16, "bend": 76},
-    "rightLeg": {"pitch": 42, "roll": -10, "bend": 52},
-    "leftLeg":  {"pitch": 38, "roll": 8, "bend": 48},
-}
-SPOONREV_HIM_A = {  # in front of her, side roll +72
-    "torso":    {"pitch": -88, "roll": 72, "y": -3.4},
-    "head":     {"pitch": -14, "roll": -14},
-    "rightArm": {"pitch": 36, "roll": 14, "bend": 64},
-    "leftArm":  {"pitch": 28, "roll": -10, "bend": 56},
-    "rightLeg": {"pitch": 36, "roll": -10, "bend": 48},
-    "leftLeg":  {"pitch": 32, "roll": 8, "bend": 44},
-}
-SPOONREV_HIM_B = {  # pushing back into her
-    "torso":    {"pitch": -88, "roll": 64, "y": -3, "z": -1.4},
-    "head":     {"pitch": -20, "roll": -18},
-    "rightArm": {"pitch": 44, "roll": 16, "bend": 72},
-    "leftArm":  {"pitch": 34, "roll": -12, "bend": 62},
-    "rightLeg": {"pitch": 44, "roll": -11, "bend": 58},
-    "leftLeg":  {"pitch": 40, "roll": 9, "bend": 54},
-}
+# --- Legs up ----------------------------------------------------------------
+LEGSUP_HER_A = _pose(tpitch=-90, dy=-9, hpitch=-72,
+    rLeg=_limb(-165, roll=-14, bend=18),
+    lLeg=_limb(-165, roll=14, bend=18),
+    rArm=_limb(48, roll=-24, bend=-14, plant=(5.5, 0.5, 13)),
+    lArm=_limb(48, roll=24, bend=-14, plant=(-5.5, 0.5, 13)))
+LEGSUP_HER_B = _var(LEGSUP_HER_A, dy=-0.5, dz=-1.0, tpitch=-5, hpitch=-80,
+    rLeg={"pitch": -140, "bend": 45}, lLeg={"pitch": -140, "bend": 45})
 
-RECLINE_HIM_A = {  # reclined against the headboard, legs extended
-    "torso":    {"pitch": -48, "y": -3},
-    "head":     {"pitch": 8},
-    "rightArm": {"pitch": -70, "roll": 14, "bend": 20},    # braced behind him
-    "leftArm":  {"pitch": -70, "roll": -14, "bend": 20},
-    "rightLeg": {"pitch": 78, "roll": -8, "bend": 18},
-    "leftLeg":  {"pitch": 78, "roll": 8, "bend": 18},
-}
-RECLINE_HIM_B = {
-    "torso":    {"pitch": -54, "y": -3.4},
-    "head":     {"pitch": 12, "roll": -6},
-    "rightArm": {"pitch": -78, "roll": 16, "bend": 28},
-    "leftArm":  {"pitch": -78, "roll": -16, "bend": 28},
-    "rightLeg": {"pitch": 82, "roll": -10, "bend": 24},
-    "leftLeg":  {"pitch": 82, "roll": 10, "bend": 24},
-}
-RECLINE_HER_A = {  # sitting on his lap facing him, leaning into his chest
-    "torso":    {"pitch": 14, "y": -5},
-    "head":     {"pitch": -18, "roll": 12},
-    "rightArm": {"pitch": 62, "roll": 12, "bend": 82},
-    "leftArm":  {"pitch": 62, "roll": -12, "bend": 82},
-    "rightLeg": {"pitch": 62, "roll": -22, "bend": 80},
-    "leftLeg":  {"pitch": 62, "roll": 22, "bend": 80},
-}
-RECLINE_HER_B = {
-    "torso":    {"pitch": 22, "y": -6.2, "z": 1.2},
-    "head":     {"pitch": -28, "roll": -6},
-    "rightArm": {"pitch": 70, "roll": 14, "bend": 90},
-    "leftArm":  {"pitch": 70, "roll": -14, "bend": 90},
-    "rightLeg": {"pitch": 68, "roll": -25, "bend": 88},
-    "leftLeg":  {"pitch": 68, "roll": 25, "bend": 88},
-}
+LEGSUP_HIM_A = _pose(tpitch=58, dy=-4.6, hpitch=34,
+    rLeg=_limb(-22, roll=-10, bend=112, plant=(3.5, 0.8, 6)),
+    lLeg=_limb(-22, roll=10, bend=112, plant=(-3.5, 0.8, 6)),
+    rArm=_limb(-20, roll=-12, bend=-20, plant=(5.5, 6, -6)),
+    lArm=_limb(-20, roll=12, bend=-20, plant=(-5.5, 6, -6)))
+LEGSUP_HIM_B = _var(LEGSUP_HIM_A, dy=-0.9, dz=-2.0, tpitch=7, hpitch=42)
 
-EDGECHAIR_HER_A = {  # sitting on the bed edge facing him, hands braced behind
-    "torso":    {"pitch": -6, "y": -4.8},
-    "head":     {"pitch": -12},
-    "rightArm": {"pitch": -66, "roll": 14, "bend": 18},
-    "leftArm":  {"pitch": -66, "roll": -14, "bend": 18},
-    "rightLeg": {"pitch": 72, "roll": -14, "bend": 70},    # thighs forward, shins down his sides
-    "leftLeg":  {"pitch": 72, "roll": 14, "bend": 70},
-}
-EDGECHAIR_HER_B = {
-    "torso":    {"pitch": 0, "y": -5.8, "z": 1},
-    "head":     {"pitch": -22, "roll": 6},
-    "rightArm": {"pitch": -74, "roll": 16, "bend": 26},
-    "leftArm":  {"pitch": -74, "roll": -16, "bend": 26},
-    "rightLeg": {"pitch": 78, "roll": -16, "bend": 78},
-    "leftLeg":  {"pitch": 78, "roll": 16, "bend": 78},
-}
-EDGECHAIR_HIM_A = {  # kneeling on the floor in front of the bed edge
-    "torso":    {"pitch": -20, "y": -3.2},
-    "head":     {"pitch": 18},
-    "rightArm": {"pitch": 52, "roll": 13, "bend": 30},
-    "leftArm":  {"pitch": 52, "roll": -13, "bend": 30},
-    "rightLeg": {"pitch": 16, "roll": -9, "bend": 92},
-    "leftLeg":  {"pitch": 16, "roll": 9, "bend": 92},
-}
-EDGECHAIR_HIM_B = {
-    "torso":    {"pitch": -29, "y": -2.8, "z": 2},
-    "head":     {"pitch": 24, "roll": -5},
-    "rightArm": {"pitch": 60, "roll": 15, "bend": 40},
-    "leftArm":  {"pitch": 60, "roll": -15, "bend": 40},
-    "rightLeg": {"pitch": 22, "roll": -10, "bend": 100},
-    "leftLeg":  {"pitch": 22, "roll": 10, "bend": 100},
-}
+# --- Face to face, side-lying -----------------------------------------------
+FACE2FACE_HER_A = _pose(tpitch=-88, tyaw=90, dy=-7.6, hpitch=-72, hyaw=90,
+    rLeg=_limb(-48, roll=-8, bend=82, plant=(3, 0.5, -3)),
+    lLeg=_limb(-62, roll=8, bend=66, plant=(-3, 0.5, -4)),
+    rArm=_limb(-15, roll=-10, bend=-20, plant=(2.5, 0.4, 3.5)),
+    lArm=_limb(-35, roll=10, bend=-40, plant=(4, 4.5, 1)))
+FACE2FACE_HER_B = _var(FACE2FACE_HER_A, dy=-0.3, dz=1.2)
 
-BRIDGE_HER_A = {  # back-bridge arch, hips high
-    "torso":    {"pitch": -38, "y": 1.5},
-    "head":     {"pitch": -42},
-    "rightArm": {"pitch": -120, "roll": 14, "bend": 25},   # hands planted by her head
-    "leftArm":  {"pitch": -120, "roll": -14, "bend": 25},
-    "rightLeg": {"pitch": 48, "roll": -12, "bend": 78},    # feet planted
-    "leftLeg":  {"pitch": 48, "roll": 12, "bend": 78},
-}
-BRIDGE_HER_B = {
-    "torso":    {"pitch": -48, "y": 2.4},
-    "head":     {"pitch": -45, "roll": 8},
-    "rightArm": {"pitch": -110, "roll": 16, "bend": 32},
-    "leftArm":  {"pitch": -110, "roll": -16, "bend": 32},
-    "rightLeg": {"pitch": 54, "roll": -13, "bend": 86},
-    "leftLeg":  {"pitch": 54, "roll": 13, "bend": 86},
-}
-BRIDGE_HIM_A = {  # kneeling at her hips
-    "torso":    {"pitch": -16, "y": -1.6},
-    "head":     {"pitch": 20},
-    "rightArm": {"pitch": 55, "roll": 13, "bend": 28},
-    "leftArm":  {"pitch": 55, "roll": -13, "bend": 28},
-    "rightLeg": {"pitch": 14, "roll": -9, "bend": 90},
-    "leftLeg":  {"pitch": 14, "roll": 9, "bend": 90},
-}
-BRIDGE_HIM_B = {
-    "torso":    {"pitch": -26, "y": -1, "z": 2.2},
-    "head":     {"pitch": 26, "roll": -5},
-    "rightArm": {"pitch": 63, "roll": 15, "bend": 36},
-    "leftArm":  {"pitch": 63, "roll": -15, "bend": 36},
-    "rightLeg": {"pitch": 20, "roll": -10, "bend": 98},
-    "leftLeg":  {"pitch": 20, "roll": 10, "bend": 98},
-}
+FACE2FACE_HIM_A = _pose(tpitch=-88, tyaw=90, dy=-7.6, hpitch=-74, hyaw=90,
+    rLeg=_limb(-68, roll=-8, bend=48, plant=(3, 0.6, -5)),
+    lLeg=_limb(-40, roll=8, bend=88, plant=(-3, 0.5, -3)),
+    rArm=_limb(-20, roll=-12, bend=-25, plant=(3, 2, 4)),
+    lArm=_limb(-40, roll=15, bend=-50, plant=(-2, 5, 1)))
+FACE2FACE_HIM_B = _var(FACE2FACE_HIM_A, dy=0.3, dz=-1.2)
 
-CARRY_HER_A = {  # lifted standing, legs wrapped high around him
-    "torso":    {"pitch": -8, "y": 5},
-    "head":     {"pitch": -20, "roll": 10},
-    "rightArm": {"pitch": 64, "roll": 12, "bend": 84},
-    "leftArm":  {"pitch": 64, "roll": -12, "bend": 84},
-    "rightLeg": {"pitch": 88, "roll": -14, "bend": 88},
-    "leftLeg":  {"pitch": 88, "roll": 14, "bend": 88},
-}
-CARRY_HER_B = {
-    "torso":    {"pitch": -2, "y": 4.2},
-    "head":     {"pitch": -30, "roll": -6},
-    "rightArm": {"pitch": 72, "roll": 14, "bend": 92},
-    "leftArm":  {"pitch": 72, "roll": -14, "bend": 92},
-    "rightLeg": {"pitch": 94, "roll": -16, "bend": 96},
-    "leftLeg":  {"pitch": 94, "roll": 16, "bend": 96},
-}
-CARRY_HIM_A = {  # standing, holding her up by hips/thighs
-    "torso":    {"pitch": -12},
-    "head":     {"pitch": 14},
-    "rightArm": {"pitch": 46, "roll": 10, "bend": 38},
-    "leftArm":  {"pitch": 46, "roll": -10, "bend": 38},
-    "rightLeg": {"pitch": 6, "roll": -10, "bend": 16},
-    "leftLeg":  {"pitch": 6, "roll": 10, "bend": 16},
-}
-CARRY_HIM_B = {  # squat-lift bounce
-    "torso":    {"pitch": -20, "y": -0.8},
-    "head":     {"pitch": 18, "roll": -5},
-    "rightArm": {"pitch": 54, "roll": 12, "bend": 46},
-    "leftArm":  {"pitch": 54, "roll": -12, "bend": 46},
-    "rightLeg": {"pitch": 12, "roll": -11, "bend": 24},
-    "leftLeg":  {"pitch": 12, "roll": 11, "bend": 24},
-}
+# --- Lap, same direction (he sits on bed edge) ------------------------------
+LAP_HIM_A = _pose(tpitch=-6, dy=-8.8, hpitch=4,
+    rLeg=_limb(-88, roll=-6, bend=82, plant=(3.2, -2.5, -5.5)),
+    lLeg=_limb(-88, roll=6, bend=82, plant=(-3.2, -2.5, -5.5)),
+    rArm=_limb(-52, roll=-12, bend=-30, plant=(4.5, 5.5, -4)),
+    lArm=_limb(-52, roll=12, bend=-30, plant=(-4.5, 5.5, -4)))
+LAP_HIM_B = _var(LAP_HIM_A, dy=0.4, tpitch=-9)
 
-ONELEG_HER_A = {  # standing, one leg raised straight up beside him
-    "torso":    {"pitch": -12, "y": -0.5},
-    "head":     {"pitch": -18, "roll": 8},
-    "rightArm": {"pitch": 62, "roll": 12, "bend": 82},
-    "leftArm":  {"pitch": 62, "roll": -12, "bend": 82},
-    "rightLeg": {"pitch": 2, "roll": -4, "bend": 6},       # standing leg
-    "leftLeg":  {"pitch": 120, "roll": -8, "bend": 8},     # raised leg, near straight up
-}
-ONELEG_HER_B = {
-    "torso":    {"pitch": -6, "y": -1.4, "z": 1},
-    "head":     {"pitch": -26, "roll": -6},
-    "rightArm": {"pitch": 70, "roll": 14, "bend": 90},
-    "leftArm":  {"pitch": 70, "roll": -14, "bend": 90},
-    "rightLeg": {"pitch": 4, "roll": -5, "bend": 10},
-    "leftLeg":  {"pitch": 124, "roll": -9, "bend": 14},
-}
-ONELEG_HIM_A = {  # standing facing her, one hand supporting her raised leg
-    "torso":    {"pitch": -14},
-    "head":     {"pitch": 16},
-    "rightArm": {"pitch": 58, "roll": 10, "bend": 30},
-    "leftArm":  {"pitch": 48, "roll": -12, "bend": 36},
-    "rightLeg": {"pitch": 6, "roll": -10, "bend": 14},
-    "leftLeg":  {"pitch": 6, "roll": 10, "bend": 14},
-}
-ONELEG_HIM_B = {
-    "torso":    {"pitch": -22, "z": 1.8},
-    "head":     {"pitch": 20, "roll": -5},
-    "rightArm": {"pitch": 66, "roll": 12, "bend": 38},
-    "leftArm":  {"pitch": 56, "roll": -14, "bend": 44},
-    "rightLeg": {"pitch": 10, "roll": -11, "bend": 20},
-    "leftLeg":  {"pitch": 10, "roll": 11, "bend": 20},
-}
+LAP_HER_A = _pose(tpitch=-18, dy=-5.2, hpitch=-40,
+    rLeg=_limb(-72, roll=-18, bend=62, plant=(4.5, -4.5, -2)),
+    lLeg=_limb(-72, roll=18, bend=62, plant=(-4.5, -4.5, -2)),
+    rArm=_limb(-35, roll=-10, bend=-20, plant=(5.5, 7, -0.5)),
+    lArm=_limb(-35, roll=10, bend=-20, plant=(-5.5, 7, -0.5)))
+LAP_HER_B = _var(LAP_HER_A, dy=-0.7, dz=0.8, tpitch=-4, hpitch=-46)
 
-SIDESCISSOR_HER_A = {  # side-lying, legs straight scissored across his
-    "torso":    {"pitch": -88, "roll": 72, "y": -3.2},
-    "head":     {"pitch": -8, "roll": 14},
-    "rightArm": {"pitch": 48, "roll": 16, "bend": 70},
-    "leftArm":  {"pitch": 42, "roll": -12, "bend": 64},
-    "rightLeg": {"pitch": 6, "roll": -16, "bend": 12},
-    "leftLeg":  {"pitch": 34, "roll": 12, "bend": 20},
-}
-SIDESCISSOR_HER_B = {  # scissoring shut
-    "torso":    {"pitch": -88, "roll": 82, "y": -2.9, "z": 1.4},
-    "head":     {"pitch": -14, "roll": 20},
-    "rightArm": {"pitch": 56, "roll": 18, "bend": 78},
-    "leftArm":  {"pitch": 50, "roll": -14, "bend": 72},
-    "rightLeg": {"pitch": 12, "roll": -19, "bend": 18},
-    "leftLeg":  {"pitch": 42, "roll": 14, "bend": 28},
-}
-SIDESCISSOR_HIM_A = {  # mirror side, scissored opposite
-    "torso":    {"pitch": -88, "roll": -72, "y": -3},
-    "head":     {"pitch": -8, "roll": -14},
-    "rightArm": {"pitch": 48, "roll": -16, "bend": 70},
-    "leftArm":  {"pitch": 42, "roll": 12, "bend": 64},
-    "rightLeg": {"pitch": 34, "roll": 10, "bend": 20},
-    "leftLeg":  {"pitch": 6, "roll": -16, "bend": 12},
-}
-SIDESCISSOR_HIM_B = {
-    "torso":    {"pitch": -88, "roll": -82, "y": -2.7, "z": 1.4},
-    "head":     {"pitch": -14, "roll": -20},
-    "rightArm": {"pitch": 56, "roll": -18, "bend": 78},
-    "leftArm":  {"pitch": 50, "roll": 14, "bend": 72},
-    "rightLeg": {"pitch": 42, "roll": 12, "bend": 28},
-    "leftLeg":  {"pitch": 12, "roll": -19, "bend": 18},
-}
+# --- Bed edge (her on back at edge; him standing, floor frame) --------------
+EDGE_HER_A = _pose(tpitch=-90, dy=-9, hpitch=-76,
+    rLeg=_limb(-78, roll=-16, bend=72, plant=(4.5, -6.5, -6)),
+    lLeg=_limb(-78, roll=16, bend=72, plant=(-4.5, -6.5, -6)),
+    rArm=_limb(18, roll=-28, bend=-12, plant=(6.5, 0.5, 3)),
+    lArm=_limb(18, roll=28, bend=-12, plant=(-6.5, 0.5, 3)))
+EDGE_HER_B = _var(EDGE_HER_A, dy=-0.5, dz=0.8, tpitch=-5, hpitch=-82)
 
-STANDOVER_HER_A = {  # standing bent over the seated him, hands toward his shoulders
-    "torso":    {"pitch": 52, "y": -1},
-    "head":     {"pitch": 20},
-    "rightArm": {"pitch": -58, "roll": 10, "bend": 30},
-    "leftArm":  {"pitch": -58, "roll": -10, "bend": 30},
-    "rightLeg": {"pitch": -46, "roll": -7, "bend": 10},
-    "leftLeg":  {"pitch": -46, "roll": 7, "bend": 10},
-}
-STANDOVER_HER_B = {
-    "torso":    {"pitch": 62, "y": -0.4, "z": 1.8},
-    "head":     {"pitch": 28, "roll": 6},
-    "rightArm": {"pitch": -66, "roll": 12, "bend": 38},
-    "leftArm":  {"pitch": -66, "roll": -12, "bend": 38},
-    "rightLeg": {"pitch": -54, "roll": -8, "bend": 16},
-    "leftLeg":  {"pitch": -54, "roll": 8, "bend": 16},
-}
-STANDOVER_HIM_A = {  # sitting on the bed edge under her
-    "torso":    {"pitch": -4, "y": -4},
-    "head":     {"pitch": -10},
-    "rightArm": {"pitch": 50, "roll": 14, "bend": 32},
-    "leftArm":  {"pitch": 50, "roll": -14, "bend": 32},
-    "rightLeg": {"pitch": 84, "roll": -10, "bend": 82},
-    "leftLeg":  {"pitch": 84, "roll": 10, "bend": 82},
-}
-STANDOVER_HIM_B = {
-    "torso":    {"pitch": 2, "y": -3.6, "z": 1},
-    "head":     {"pitch": -6, "roll": -6},
-    "rightArm": {"pitch": 58, "roll": 16, "bend": 42},
-    "leftArm":  {"pitch": 58, "roll": -16, "bend": 42},
-    "rightLeg": {"pitch": 88, "roll": -12, "bend": 88},
-    "leftLeg":  {"pitch": 88, "roll": 12, "bend": 88},
-}
+EDGE_HIM_A = _pose(tpitch=24, dy=0, hpitch=6,
+    rLeg=_limb(6, roll=-7, bend=5, plant=(3.2, 0.3, 1.2)),
+    lLeg=_limb(3, roll=7, bend=5, plant=(-3.2, 0.3, 0.2)),
+    rArm=_limb(-32, roll=-12, bend=-16, plant=(4.5, 11, -6)),
+    lArm=_limb(-32, roll=12, bend=-16, plant=(-4.5, 11, -6)))
+EDGE_HIM_B = _var(EDGE_HIM_A, dy=-0.5, dz=-1.8, tpitch=7, hpitch=12)
 
-ONSHOULDERS_HER_A = {  # legs folded over his shoulders
-    "torso":    {"pitch": -89, "y": -3.8},
-    "head":     {"pitch": -20, "roll": -8},
-    "rightArm": {"pitch": -165, "roll": 20, "bend": 88},
-    "leftArm":  {"pitch": -165, "roll": -20, "bend": 88},
-    "rightLeg": {"pitch": 112, "roll": -9, "bend": 96},
-    "leftLeg":  {"pitch": 112, "roll": 9, "bend": 96},
-}
-ONSHOULDERS_HER_B = {
-    "torso":    {"pitch": -93, "y": -4.4, "z": -1},
-    "head":     {"pitch": -28, "roll": 12},
-    "rightArm": {"pitch": -166, "roll": 24, "bend": 96},
-    "leftArm":  {"pitch": -166, "roll": -24, "bend": 96},
-    "rightLeg": {"pitch": 118, "roll": -10, "bend": 104},
-    "leftLeg":  {"pitch": 118, "roll": 10, "bend": 104},
-}
-ONSHOULDERS_HIM_A = {
-    "torso":    {"pitch": -82, "y": 1.2},
-    "head":     {"pitch": 24},
-    "rightArm": {"pitch": -90, "roll": 14, "bend": 12},
-    "leftArm":  {"pitch": -90, "roll": -14, "bend": 12},
-    "rightLeg": {"pitch": 46, "roll": -20, "bend": 44},
-    "leftLeg":  {"pitch": 46, "roll": 20, "bend": 44},
-}
-ONSHOULDERS_HIM_B = {
-    "torso":    {"pitch": -70, "y": 2.2, "z": 2.4},
-    "head":     {"pitch": 32, "roll": -5},
-    "rightArm": {"pitch": -98, "roll": 17, "bend": 22},
-    "leftArm":  {"pitch": -98, "roll": -17, "bend": 22},
-    "rightLeg": {"pitch": 56, "roll": -24, "bend": 54},
-    "leftLeg":  {"pitch": 56, "roll": 24, "bend": 54},
-}
+# --- Prone, froggy ----------------------------------------------------------
+PRONE_HER_A = _pose(tpitch=90, dy=-9.2, hpitch=78,
+    rLeg=_limb(-85, roll=-50, bend=95, plant=(6, 1, 5)),
+    lLeg=_limb(-85, roll=50, bend=95, plant=(-6, 1, 5)),
+    rArm=_limb(28, roll=-18, bend=-10, plant=(5.5, 0.4, -9)),
+    lArm=_limb(28, roll=18, bend=-10, plant=(-5.5, 0.4, -9)))
+PRONE_HER_B = _var(PRONE_HER_A, dy=0.6, dz=1.2, tpitch=-6, hpitch=72)
 
-KNEELBACK_HER_A = {  # kneeling in front, upright, bouncing down into him
-    "torso":    {"pitch": -10, "y": -1.6},
-    "head":     {"pitch": -22, "roll": 8},
-    "rightArm": {"pitch": -48, "roll": 14, "bend": 76},    # arms back around his neck
-    "leftArm":  {"pitch": -48, "roll": -14, "bend": 76},
-    "rightLeg": {"pitch": 10, "roll": -8, "bend": 90},     # kneeling
-    "leftLeg":  {"pitch": 10, "roll": 8, "bend": 90},
-}
-KNEELBACK_HER_B = {
-    "torso":    {"pitch": -2, "y": -2.4},
-    "head":     {"pitch": -32, "roll": -6},
-    "rightArm": {"pitch": -56, "roll": 16, "bend": 84},
-    "leftArm":  {"pitch": -56, "roll": -16, "bend": 84},
-    "rightLeg": {"pitch": 16, "roll": -9, "bend": 98},
-    "leftLeg":  {"pitch": 16, "roll": 9, "bend": 98},
-}
-KNEELBACK_HIM_A = {  # kneeling behind her, hands on her hips
-    "torso":    {"pitch": -18, "y": -1.6},
-    "head":     {"pitch": 18},
-    "rightArm": {"pitch": 52, "roll": 13, "bend": 28},
-    "leftArm":  {"pitch": 52, "roll": -13, "bend": 28},
-    "rightLeg": {"pitch": 18, "roll": -9, "bend": 90},
-    "leftLeg":  {"pitch": 18, "roll": 9, "bend": 90},
-}
-KNEELBACK_HIM_B = {
-    "torso":    {"pitch": -28, "y": -1, "z": 2.2},
-    "head":     {"pitch": 24, "roll": -5},
-    "rightArm": {"pitch": 62, "roll": 15, "bend": 38},
-    "leftArm":  {"pitch": 62, "roll": -15, "bend": 38},
-    "rightLeg": {"pitch": 24, "roll": -10, "bend": 98},
-    "leftLeg":  {"pitch": 24, "roll": 10, "bend": 98},
-}
+PRONE_HIM_A = _pose(tpitch=55, dy=-5.6, hpitch=26,
+    rLeg=_limb(-20, roll=-9, bend=108, plant=(3.5, 0.9, 5.5)),
+    lLeg=_limb(-20, roll=9, bend=108, plant=(-3.5, 0.9, 5.5)),
+    rArm=_limb(-18, roll=-14, bend=-20, plant=(6.5, 0.4, -6)),
+    lArm=_limb(-18, roll=14, bend=-20, plant=(-6.5, 0.4, -6)))
+PRONE_HIM_B = _var(PRONE_HIM_A, dy=0.6, dz=-2.0, tpitch=8, hpitch=34)
 
-PRONEBONE_HER_A = {  # face-down flat underneath
-    "torso":    {"pitch": 89, "y": -3.4},
-    "head":     {"pitch": -30},
-    "rightArm": {"pitch": 60, "roll": 8, "bend": 80},
-    "leftArm":  {"pitch": 60, "roll": -8, "bend": 80},
-    "rightLeg": {"pitch": 6, "roll": -20, "bend": 30},
-    "leftLeg":  {"pitch": 6, "roll": 20, "bend": 30},
-}
-PRONEBONE_HER_B = {  # pressed down, rolling with him
-    "torso":    {"pitch": 84, "roll": 6, "y": -3, "z": 1.2},
-    "head":     {"pitch": -40, "roll": 8},
-    "rightArm": {"pitch": 66, "roll": 10, "bend": 86},
-    "leftArm":  {"pitch": 66, "roll": -10, "bend": 86},
-    "rightLeg": {"pitch": 10, "roll": -23, "bend": 38},
-    "leftLeg":  {"pitch": 10, "roll": 23, "bend": 38},
-}
-PRONEBONE_HIM_A = {  # prone stacked on her back (plane = hers + 4.4)
-    "torso":    {"pitch": 84, "y": 1},
-    "head":     {"pitch": -24},
-    "rightArm": {"pitch": -70, "roll": 14, "bend": 20},
-    "leftArm":  {"pitch": -70, "roll": -14, "bend": 20},
-    "rightLeg": {"pitch": 10, "roll": -24, "bend": 36},
-    "leftLeg":  {"pitch": 10, "roll": 24, "bend": 36},
-}
-PRONEBONE_HIM_B = {  # rocking thrust prone-on-prone
-    "torso":    {"pitch": 76, "roll": -6, "y": 1.8, "z": 2},
-    "head":     {"pitch": -34, "roll": -6},
-    "rightArm": {"pitch": -78, "roll": 16, "bend": 28},
-    "leftArm":  {"pitch": -78, "roll": -16, "bend": 28},
-    "rightLeg": {"pitch": 14, "roll": -27, "bend": 44},
-    "leftLeg":  {"pitch": 14, "roll": 27, "bend": 44},
-}
+# --- Standing at wall -------------------------------------------------------
+WALL_HER_A = _pose(tpitch=-10, dy=0, hpitch=-20,
+    lLeg=_limb(8, roll=8, bend=5, plant=(-3, 0.3, 2)),
+    rLeg=_limb(-64, roll=-10, bend=60, plant=(3.5, 8, 5)),
+    rArm=_limb(-96, roll=-14, bend=-64, plant=(3, 20, -5)),
+    lArm=_limb(-96, roll=14, bend=-64, plant=(-3, 20, -5)))
+WALL_HER_B = _var(WALL_HER_A, dy=-0.5, tpitch=-3, hpitch=-26, hroll=8)
 
-# (stem, display name, blanket colour, pose A, pose B, "mars"/"venus")
+WALL_HIM_A = _pose(tpitch=14, dy=0, hpitch=0,
+    rLeg=_limb(5, roll=-7, bend=4, plant=(3.2, 0.3, 1.2)),
+    lLeg=_limb(5, roll=7, bend=4, plant=(-3.2, 0.3, 1.2)),
+    rArm=_limb(-44, roll=-12, bend=-26, plant=(4, 12, -5)),
+    lArm=_limb(-58, roll=14, bend=-22, plant=(-5, 15, -4)))
+WALL_HIM_B = _var(WALL_HIM_A, dy=-0.4, dz=-1.5, tpitch=6, hpitch=6)
+
+# --- Deep (legs pressed to chest) -------------------------------------------
+DEEP_HER_A = _pose(tpitch=-90, dy=-9, hpitch=-52,
+    rLeg=_limb(-118, roll=-10, bend=128, plant=(3, 0.5, -4.5)),
+    lLeg=_limb(-118, roll=10, bend=128, plant=(-3, 0.5, -4.5)),
+    rArm=_limb(142, roll=-18, bend=-16, plant=(4.5, 0.5, 14.5)),
+    lArm=_limb(142, roll=18, bend=-16, plant=(-4.5, 0.5, 14.5)))
+DEEP_HER_B = _var(DEEP_HER_A, dy=-0.5, dz=-0.8, tpitch=-5, hpitch=-60)
+
+DEEP_HIM_A = _pose(tpitch=52, dy=-5.0, hpitch=28,
+    rLeg=_limb(-24, roll=-10, bend=112, plant=(3.5, 0.8, 6)),
+    lLeg=_limb(-24, roll=10, bend=112, plant=(-3.5, 0.8, 6)),
+    rArm=_limb(-20, roll=-12, bend=-20, plant=(5.5, 4.5, -4)),
+    lArm=_limb(-20, roll=12, bend=-20, plant=(-5.5, 4.5, -4)))
+DEEP_HIM_B = _var(DEEP_HIM_A, dy=-0.9, dz=-2.0, tpitch=8, hpitch=36)
+
+# --- Scissors ---------------------------------------------------------------
+SCISSORS_HER_A = _pose(tpitch=-90, dy=-9, hpitch=-76,
+    rLeg=_limb(-94, roll=-42, bend=18),
+    lLeg=_limb(-80, roll=34, bend=18, plant=(-7, 0.5, -8)),
+    rArm=_limb(20, roll=-26, bend=-12, plant=(6.5, 0.5, 3)),
+    lArm=_limb(20, roll=26, bend=-12, plant=(-6.5, 0.5, 3)))
+SCISSORS_HER_B = _var(SCISSORS_HER_A, dy=-0.5, dz=-1.2, tpitch=-4, hpitch=-82,
+    rLeg={"pitch": -100, "bend": 26}, lLeg={"pitch": -78, "bend": 30})
+
+SCISSORS_HIM_A = _pose(tpitch=62, dy=-5.2, hpitch=36,
+    rLeg=_limb(-20, roll=-10, bend=110, plant=(3.5, 0.8, 5.5)),
+    lLeg=_limb(-30, roll=14, bend=96, plant=(-3.8, 0.8, 4.5)),
+    rArm=_limb(-16, roll=-14, bend=-18, plant=(6.5, 0.4, -6)),
+    lArm=_limb(-16, roll=14, bend=-18, plant=(-6.5, 0.4, -5)))
+SCISSORS_HIM_B = _var(SCISSORS_HIM_A, dy=-0.8, dz=-1.8, tpitch=7, hpitch=44)
+
+# --- Standing doggy (bent over, hands on knees) ------------------------------
+STANDINGDOGGY_HER_A = _pose(tpitch=58, dy=-0.3, hpitch=20,
+    rLeg=_limb(-14, roll=-6, bend=16, plant=(3, 0.3, 1.5)),
+    lLeg=_limb(-14, roll=6, bend=16, plant=(-3, 0.3, 1.5)),
+    rArm=_limb(-30, roll=-8, bend=-16, plant=(3.4, 9.5, -4)),
+    lArm=_limb(-30, roll=8, bend=-16, plant=(-3.4, 9.5, -4)))
+STANDINGDOGGY_HER_B = _var(STANDINGDOGGY_HER_A, dy=0.4, dz=1.8, tpitch=7, hpitch=26,
+    rArm={"plant": (3.4, 10, -4)}, lArm={"plant": (-3.4, 10, -4)})
+
+STANDINGDOGGY_HIM_A = _pose(tpitch=20, dy=0, hpitch=4,
+    rLeg=_limb(7, roll=-7, bend=5, plant=(3.2, 0.3, 3)),
+    lLeg=_limb(3, roll=7, bend=5, plant=(-3.2, 0.3, 0.8)),
+    rArm=_limb(-30, roll=-12, bend=-16, plant=(4.5, 11, -4.5)),
+    lArm=_limb(-30, roll=12, bend=-16, plant=(-4.5, 11, -4.5)))
+STANDINGDOGGY_HIM_B = _var(STANDINGDOGGY_HIM_A, dy=-0.4, dz=-1.8, tpitch=7, hpitch=10)
+
+# --- Leaning cowgirl ---------------------------------------------------------
+COWGIRLLEAN_HER_A = _pose(tpitch=38, dy=-5.0, hpitch=10,
+    rLeg=_limb(-55, roll=-18, bend=76, plant=(6.5, 0.4, -1)),
+    lLeg=_limb(-55, roll=18, bend=76, plant=(-6.5, 0.4, -1)),
+    rArm=_limb(-30, roll=-12, bend=-20, plant=(5, 4.5, -5)),
+    lArm=_limb(-30, roll=12, bend=-20, plant=(-5, 4.5, -5)))
+COWGIRLLEAN_HER_B = _var(COWGIRLLEAN_HER_A, dy=-0.8, dz=1.2, tpitch=7, hpitch=16)
+
+COWGIRLLEAN_HIM_A = _pose(tpitch=-90, dy=-9, hpitch=-80,
+    rLeg=_limb(-82, roll=-24, bend=12, plant=(5, 0.4, -10.5)),
+    lLeg=_limb(-82, roll=24, bend=12, plant=(-5, 0.4, -10.5)),
+    rArm=_limb(-115, roll=-10, bend=-25, plant=(5.5, 5.5, -1.5)),
+    lArm=_limb(-115, roll=10, bend=-25, plant=(-5.5, 5.5, -1.5)))
+COWGIRLLEAN_HIM_B = _var(COWGIRLLEAN_HIM_A, dy=0.7, tpitch=5, hpitch=-74)
+
+# --- Reverse lean-back -------------------------------------------------------
+REVLEAN_HER_A = _pose(tpitch=-22, dy=-4.8, hpitch=-52,
+    rLeg=_limb(-55, roll=-18, bend=76, plant=(6.5, 0.4, -1)),
+    lLeg=_limb(-55, roll=18, bend=76, plant=(-6.5, 0.4, -1)),
+    rArm=_limb(30, roll=-20, bend=-14, plant=(6, 5.5, 3)),
+    lArm=_limb(30, roll=20, bend=-14, plant=(-6, 5.5, 3)))
+REVLEAN_HER_B = _var(REVLEAN_HER_A, dy=-0.7, dz=1.0, tpitch=-6, hpitch=-58)
+
+REVLEAN_HIM_A = _pose(tpitch=-90, dy=-9, hpitch=-84,
+    rLeg=_limb(-82, roll=-24, bend=12, plant=(5, 0.4, -10.5)),
+    lLeg=_limb(-82, roll=24, bend=12, plant=(-5, 0.4, -10.5)),
+    rArm=_limb(-104, roll=-10, bend=-36, plant=(4, 6.2, -1)),
+    lArm=_limb(-104, roll=10, bend=-36, plant=(-4, 6.2, -1)))
+REVLEAN_HIM_B = _var(REVLEAN_HIM_A, dy=0.6, tpitch=4, hpitch=-78)
+
+# --- Reverse spoon (her behind, facing his back) -----------------------------
+SPOONREV_HER_A = _pose(tpitch=-88, tyaw=90, dy=-7.5, hpitch=-72, hyaw=90,
+    rLeg=_limb(-44, roll=-8, bend=88, plant=(3.2, 0.6, -2.5)),
+    lLeg=_limb(-58, roll=8, bend=70, plant=(-3.2, 0.6, -4)),
+    rArm=_limb(-25, roll=-10, bend=-30, plant=(3, 1, 2)),
+    lArm=_limb(-40, roll=15, bend=-50, plant=(-2, 5, 1)))
+SPOONREV_HER_B = _var(SPOONREV_HER_A, dy=-0.3, dz=1.2)
+
+SPOONREV_HIM_A = _pose(tpitch=-88, tyaw=90, dy=-7.8, hpitch=-70, hyaw=90,
+    rLeg=_limb(-52, roll=-8, bend=84, plant=(3, 0.5, -3)),
+    lLeg=_limb(-36, roll=8, bend=98, plant=(-3, 0.5, -2)),
+    rArm=_limb(-15, roll=-10, bend=-20, plant=(2.5, 0.4, 3.5)),
+    lArm=_limb(-40, roll=15, bend=-50, plant=(-2, 5, 1)))
+SPOONREV_HIM_B = _var(SPOONREV_HIM_A, dy=0.3, dz=-1.2)
+
+# --- Reclined lap (he reclines, she astride facing him) ----------------------
+RECLINE_HIM_A = _pose(tpitch=-32, dy=-8.6, hpitch=-44,
+    rLeg=_limb(-84, roll=-10, bend=16, plant=(4, 0.4, -10)),
+    lLeg=_limb(-84, roll=10, bend=16, plant=(-4, 0.4, -10)),
+    rArm=_limb(28, roll=-30, bend=-14, plant=(6.5, 0.5, 4)),
+    lArm=_limb(28, roll=30, bend=-14, plant=(-6.5, 0.5, 4)))
+RECLINE_HIM_B = _var(RECLINE_HIM_A, dy=0.5, tpitch=-4, hpitch=-48)
+
+RECLINE_HER_A = _pose(tpitch=18, dy=-4.6, hpitch=6,
+    rLeg=_limb(-58, roll=-18, bend=78, plant=(6, 0.4, -1)),
+    lLeg=_limb(-58, roll=18, bend=78, plant=(-6, 0.4, -1)),
+    rArm=_limb(-98, roll=-16, bend=-56, plant=(3, 10.8, 2.8)),
+    lArm=_limb(-98, roll=16, bend=-56, plant=(-3, 10.8, 2.8)))
+RECLINE_HER_B = _var(RECLINE_HER_A, dy=-0.7, dz=1.0, tpitch=6, hpitch=12)
+
+# --- Edge kneeling (she sits on edge; he kneels on floor) --------------------
+EDGECHAIR_HER_A = _pose(tpitch=-14, dy=-8.6, hpitch=6,
+    rLeg=_limb(-84, roll=-8, bend=80, plant=(3.5, -7, -2)),
+    lLeg=_limb(-84, roll=8, bend=80, plant=(-3.5, -7, -2)),
+    rArm=_limb(24, roll=-24, bend=-12, plant=(5.5, 2.5, 1.5)),
+    lArm=_limb(24, roll=24, bend=-12, plant=(-5.5, 2.5, 1.5)))
+EDGECHAIR_HER_B = _var(EDGECHAIR_HER_A, dy=-0.4, tpitch=-5, hpitch=0)
+
+EDGECHAIR_HIM_A = _pose(tpitch=16, dy=-5.4, hpitch=2,
+    rLeg=_limb(-14, roll=-9, bend=110, plant=(3.5, 0.9, 5)),
+    lLeg=_limb(-14, roll=9, bend=110, plant=(-3.5, 0.9, 5)),
+    rArm=_limb(-38, roll=-12, bend=-20, plant=(4, 11, -5)),
+    lArm=_limb(-38, roll=12, bend=-20, plant=(-4, 11, -5)))
+EDGECHAIR_HIM_B = _var(EDGECHAIR_HIM_A, dy=0.4, dz=-1.5, tpitch=6, hpitch=8)
+
+# --- Bridge ------------------------------------------------------------------
+BRIDGE_HER_A = _pose(tpitch=-128, dy=-2.5, hpitch=-103,
+    rLeg=_limb(-38, roll=-10, bend=58, plant=(4.5, 0.4, 3.5)),
+    lLeg=_limb(-38, roll=10, bend=58, plant=(-4.5, 0.4, 3.5)),
+    rArm=_limb(42, roll=-16, bend=-8, plant=(5.5, 0.4, 11)),
+    lArm=_limb(42, roll=16, bend=-8, plant=(-5.5, 0.4, 11)))
+BRIDGE_HER_B = _var(BRIDGE_HER_A, dy=0.8, tpitch=6, hpitch=-97)
+
+BRIDGE_HIM_A = _pose(tpitch=48, dy=-5.4, hpitch=24,
+    rLeg=_limb(-20, roll=-10, bend=110, plant=(3.5, 0.8, 5.5)),
+    lLeg=_limb(-20, roll=10, bend=110, plant=(-3.5, 0.8, 5.5)),
+    rArm=_limb(-34, roll=-12, bend=-20, plant=(4.5, 9, -4)),
+    lArm=_limb(-34, roll=12, bend=-20, plant=(-4.5, 9, -4)))
+BRIDGE_HIM_B = _var(BRIDGE_HIM_A, dy=-0.7, dz=-1.8, tpitch=7, hpitch=30)
+
+# --- Carried standing --------------------------------------------------------
+CARRY_HIM_A = _pose(tpitch=8, dy=0, hpitch=-4,
+    rLeg=_limb(4, roll=-7, bend=4, plant=(3.2, 0.3, 1.2)),
+    lLeg=_limb(4, roll=7, bend=4, plant=(-3.2, 0.3, 1.2)),
+    rArm=_limb(-46, roll=-10, bend=-40, plant=(4, 11, -5)),
+    lArm=_limb(-46, roll=10, bend=-40, plant=(-4, 11, -5)))
+CARRY_HIM_B = _var(CARRY_HIM_A, dy=-0.5, tpitch=5, hpitch=0)
+
+CARRY_HER_A = _pose(tpitch=-6, dy=1, hpitch=-22,
+    rLeg=_limb(-60, roll=-14, bend=64, plant=(4, 6.5, -6.5)),
+    lLeg=_limb(-60, roll=14, bend=64, plant=(-4, 6.5, -6.5)),
+    rArm=_limb(-98, roll=-14, bend=-62, plant=(3, 21, -4)),
+    lArm=_limb(-98, roll=14, bend=-62, plant=(-3, 21, -4)))
+CARRY_HER_B = _var(CARRY_HER_A, dy=-0.6, tpitch=-3, hpitch=-28, hroll=6)
+
+# --- One leg up (foot on the bed) --------------------------------------------
+ONELEG_HER_A = _pose(tpitch=-4, dy=-0.5, hpitch=-12,
+    rLeg=_limb(-48, roll=-8, bend=38, plant=(3.2, 9.3, -3)),
+    lLeg=_limb(8, roll=7, bend=5, plant=(-3, 0.3, 1.5)),
+    rArm=_limb(-92, roll=-12, bend=-44, plant=(4, 19, -5)),
+    lArm=_limb(-92, roll=12, bend=-44, plant=(-4, 19, -5)))
+ONELEG_HER_B = _var(ONELEG_HER_A, dy=-0.6, tpitch=-2, hpitch=-18)
+
+ONELEG_HIM_A = _pose(tpitch=12, dy=0, hpitch=0,
+    rLeg=_limb(5, roll=-7, bend=4, plant=(3.2, 0.3, 1.2)),
+    lLeg=_limb(5, roll=7, bend=4, plant=(-3.2, 0.3, 1.2)),
+    rArm=_limb(-36, roll=-12, bend=-24, plant=(4, 11, -5)),
+    lArm=_limb(-30, roll=12, bend=-20, plant=(-4.5, 12, -4)))
+ONELEG_HIM_B = _var(ONELEG_HIM_A, dy=-0.4, dz=-1.2, tpitch=6, hpitch=5)
+
+# --- Side scissors -----------------------------------------------------------
+SIDESCISSOR_HER_A = _pose(tpitch=-88, tyaw=90, dy=-7.6, hpitch=-72, hyaw=90,
+    rLeg=_limb(-52, roll=-18, bend=32, plant=(5, 1.5, -6)),
+    lLeg=_limb(-36, roll=8, bend=86, plant=(-3, 0.5, -2.5)),
+    rArm=_limb(-15, roll=-10, bend=-20, plant=(2.5, 0.4, 3.5)),
+    lArm=_limb(-35, roll=10, bend=-40, plant=(4, 4.5, 1)))
+SIDESCISSOR_HER_B = _var(SIDESCISSOR_HER_A, dy=-0.3, dz=1.2,
+    rLeg={"pitch": -70, "bend": 46})
+
+SIDESCISSOR_HIM_A = _pose(tpitch=-88, tyaw=90, dy=-7.5, hpitch=-74, hyaw=90,
+    rLeg=_limb(-55, roll=-18, bend=38, plant=(5, 2, -6)),
+    lLeg=_limb(-42, roll=8, bend=80, plant=(-3, 0.6, -3)),
+    rArm=_limb(-25, roll=-10, bend=-30, plant=(3, 1, 2)),
+    lArm=_limb(-40, roll=15, bend=-50, plant=(-2, 5, 1)))
+SIDESCISSOR_HIM_B = _var(SIDESCISSOR_HIM_A, dy=0.3, dz=-1.2,
+    rLeg={"pitch": -64, "bend": 54})
+
+# --- Standing over seated -----------------------------------------------------
+STANDOVER_HER_A = _pose(tpitch=-14, dy=-8.6, hpitch=-30,
+    rLeg=_limb(-84, roll=-8, bend=80, plant=(3.5, -7, -2)),
+    lLeg=_limb(-84, roll=8, bend=80, plant=(-3.5, -7, -2)),
+    rArm=_limb(24, roll=-24, bend=-12, plant=(5.5, 2.5, 1.5)),
+    lArm=_limb(24, roll=24, bend=-12, plant=(-5.5, 2.5, 1.5)))
+STANDOVER_HER_B = _var(STANDOVER_HER_A, dy=-0.4, tpitch=-4, hpitch=-24)
+
+STANDOVER_HIM_A = _pose(tpitch=18, dy=0, hpitch=4,
+    rLeg=_limb(6, roll=-7, bend=5, plant=(3.2, 0.3, 2)),
+    lLeg=_limb(4, roll=7, bend=5, plant=(-3.2, 0.3, 1)),
+    rArm=_limb(-70, roll=-12, bend=-35, plant=(4.5, 20.5, -11)),
+    lArm=_limb(-70, roll=12, bend=-35, plant=(-4.5, 20.5, -11)))
+STANDOVER_HIM_B = _var(STANDOVER_HIM_A, dy=-0.4, dz=-1.6, tpitch=7, hpitch=10)
+
+# --- Legs on shoulders ---------------------------------------------------------
+ONSHOULDERS_HER_A = _pose(tpitch=-90, dy=-9, hpitch=-70,
+    rLeg=_limb(-125, roll=-12, bend=60),
+    lLeg=_limb(-125, roll=12, bend=60),
+    rArm=_limb(20, roll=-26, bend=-12, plant=(6.5, 0.5, 3)),
+    lArm=_limb(20, roll=26, bend=-12, plant=(-6.5, 0.5, 3)))
+ONSHOULDERS_HER_B = _var(ONSHOULDERS_HER_A, dy=-0.5, dz=-1.0, tpitch=-4, hpitch=-78,
+    rLeg={"pitch": -132, "bend": 68}, lLeg={"pitch": -132, "bend": 68})
+
+ONSHOULDERS_HIM_A = _pose(tpitch=24, dy=-5.6, hpitch=6,
+    rLeg=_limb(-16, roll=-9, bend=108, plant=(3.5, 0.9, 5.5)),
+    lLeg=_limb(-16, roll=9, bend=108, plant=(-3.5, 0.9, 5.5)),
+    rArm=_limb(-44, roll=-12, bend=-26, plant=(4.5, 10, -5)),
+    lArm=_limb(-44, roll=12, bend=-26, plant=(-4.5, 10, -5)))
+ONSHOULDERS_HIM_B = _var(ONSHOULDERS_HIM_A, dy=0.4, dz=-1.6, tpitch=6, hpitch=12)
+
+# --- Both kneeling, she in front facing away ----------------------------------
+KNEELBACK_HER_A = _pose(tpitch=28, dy=-5.4, hpitch=4,
+    rLeg=_limb(-16, roll=-8, bend=104, plant=(3.2, 0.9, 5.5)),
+    lLeg=_limb(-16, roll=8, bend=104, plant=(-3.2, 0.9, 5.5)),
+    rArm=_limb(-25, roll=-10, bend=-25, plant=(4.5, 3.5, -4)),
+    lArm=_limb(-25, roll=10, bend=-25, plant=(-4.5, 3.5, -4)))
+KNEELBACK_HER_B = _var(KNEELBACK_HER_A, dy=0.5, dz=1.6, tpitch=6, hpitch=10)
+
+KNEELBACK_HIM_A = _pose(tpitch=32, dy=-5.2, hpitch=8,
+    rLeg=_limb(-18, roll=-9, bend=106, plant=(3.5, 0.9, 5.5)),
+    lLeg=_limb(-18, roll=9, bend=106, plant=(-3.5, 0.9, 5.5)),
+    rArm=_limb(-34, roll=-12, bend=-20, plant=(4.5, 7, -6)),
+    lArm=_limb(-34, roll=12, bend=-20, plant=(-4.5, 7, -6)))
+KNEELBACK_HIM_B = _var(KNEELBACK_HIM_A, dy=0.4, dz=-1.8, tpitch=7, hpitch=14)
+
+# --- Prone on prone -------------------------------------------------------------
+PRONEBONE_HER_A = _pose(tpitch=90, dy=-9.2, hpitch=78,
+    rLeg=_limb(84, roll=-14, bend=8, plant=(4, 0.4, 10)),
+    lLeg=_limb(84, roll=14, bend=8, plant=(-4, 0.4, 10)),
+    rArm=_limb(-95, roll=-10, bend=-10, plant=(4.5, 0.4, -16)),
+    lArm=_limb(-95, roll=10, bend=-10, plant=(-4.5, 0.4, -16)))
+PRONEBONE_HER_B = _var(PRONEBONE_HER_A, dy=-0.4, dz=-1.0, hpitch=84)
+
+PRONEBONE_HIM_A = _pose(tpitch=90, dy=-4.4, hpitch=80,
+    rLeg=_limb(84, roll=-16, bend=10, plant=(4.5, 4.5, 9)),
+    lLeg=_limb(84, roll=16, bend=10, plant=(-4.5, 4.5, 9)),
+    rArm=_limb(-40, roll=-12, bend=-25, plant=(5, 3.5, -13)),
+    lArm=_limb(-40, roll=12, bend=-25, plant=(-5, 3.5, -13)))
+PRONEBONE_HIM_B = _var(PRONEBONE_HIM_A, dy=-0.5, dz=-1.2, hpitch=86)
+
+
+
 POSITIONS = [
     ("pos-doggy-her", "Поза: Собачка (она)", (198, 40, 64),
      DOGGY_HER_A, DOGGY_HER_B, "venus"),
@@ -1206,62 +723,239 @@ BONES_SNAKE = {  # legacy name -> Blockbench/PAL bone name
 }
 
 
+# =====================================================================
+# FK core (v3): pose intent -> flat PAL-style bone transforms -> files.
+#
+# Axes: x right, y up, z BACKWARD (player front = -z).  Rotation is
+# intrinsic X(pitch) then Y(yaw) then Z(roll); pitch uses the engine
+# convention E(a): (y,z) -> (y cos a + z sin a, -y sin a + z cos a),
+# so torso pitch > 0 bends forward and limb pitch < 0 swings forward
+# (verified against built-in point/kazotsky_kick/twerk/backflip emotes
+# and PAL's PlayerAnimatorLoader conversion rules).  Yaw/roll are the
+# conjugated (RH-negative) equivalents, matching the loader.
+# Bones are FLAT (PAL rendering): each bone rotates about its own
+# pivot; positions below are deltas from the rest pivots:
+#   torso/head (0,24,0), arms (+-5,22,0), legs (+-2,12,0).
+# The torso's hip point (rest (0,12,0), 12 below its pivot) is placed
+# exactly at the pose's hip intent, shoulders/head follow the torso
+# transform, and leg pivots sit exactly on the hip point, so the body
+# stays connected at any pitch (v2 bug: hip arc ignored + limb signs).
+# =====================================================================
+
+def _rx(a):
+    r = math.radians(a); c, s = math.cos(r), math.sin(r)
+    return ((1, 0, 0), (0, c, s), (0, -s, c))
+
+
+def _ry(a):
+    r = math.radians(-a); c, s = math.cos(r), math.sin(r)
+    return ((c, 0, s), (0, 1, 0), (-s, 0, c))
+
+
+def _rz(a):
+    r = math.radians(-a); c, s = math.cos(r), math.sin(r)
+    return ((c, -s, 0), (s, c, 0), (0, 0, 1))
+
+
+def _mm(A, B):
+    return tuple(tuple(sum(A[i][k] * B[k][j] for k in range(3))
+                       for j in range(3)) for i in range(3))
+
+
+def _mv(A, v):
+    return tuple(sum(A[i][k] * v[k] for k in range(3)) for i in range(3))
+
+
+def _add(a, b):
+    return tuple(x + y for x, y in zip(a, b))
+
+
+def _sub(a, b):
+    return tuple(x - y for x, y in zip(a, b))
+
+
+def _rot(pitch, yaw, roll):
+    return _mm(_rx(pitch), _mm(_ry(yaw), _rz(roll)))
+
+
+_SEG = 6.0  # limb segment length (thigh/shin, upper/fore arm), model units
+
+
+def _limb_end(root, pitch, yaw, roll, bend):
+    """World position of foot/hand: two 6-unit segments, bend at middle."""
+    R = _rot(pitch, yaw, roll)
+    mid = _add(root, _mv(R, (0, -_SEG, 0)))
+    Rb = _mm(R, _rx(bend))
+    return _add(mid, _mv(Rb, (0, -_SEG, 0)))
+
+
+def _ik_solve(root, target, pitch, yaw, roll, bend):
+    """Gauss-Newton solve (pitch, roll, bend) so the limb end hits
+    `target` (within reach).  Retries from perturbed starts if the
+    residual stays large; converges near an initial guess, which
+    selects the bend branch (knee folds back, elbow forward)."""
+    t = tuple(float(v) for v in target)
+    d = _sub(t, root)
+    dist = math.sqrt(sum(x * x for x in d))
+    if dist > 11.8:
+        s = 11.8 / dist
+        t = tuple(root[i] + d[i] * s for i in range(3))
+    elif dist < 0.6:
+        t = (root[0], root[1] - 0.6, root[2])
+
+    def try_solve(p, r, b):
+        best = (1e18, p, r, b)
+        for _ in range(120):
+            end = _limb_end(root, p, yaw, r, b)
+            err = _sub(t, end)
+            e2 = sum(e * e for e in err)
+            if e2 < best[0]:
+                best = (e2, p, r, b)
+            if e2 < 1e-8:
+                break
+            cols = []
+            for dp, dr, db in ((0.6, 0, 0), (0, 0.6, 0), (0, 0, 0.6)):
+                e2p = _limb_end(root, p + dp, yaw, r + dr, b + db)
+                cols.append(tuple((e2p[i] - end[i]) / 0.6 for i in range(3)))
+            A = [[sum(cols[i][k] * cols[j][k] for k in range(3))
+                  for j in range(3)] for i in range(3)]
+            for i in range(3):
+                A[i][i] += 1e-3
+            gv = [sum(cols[i][k] * err[k] for k in range(3)) for i in range(3)]
+            M = [row[:] + [gv[i]] for i, row in enumerate(A)]
+            ok = True
+            for c in range(3):
+                piv = max(range(c, 3), key=lambda rr: abs(M[rr][c]))
+                if abs(M[piv][c]) < 1e-9:
+                    ok = False; break
+                M[c], M[piv] = M[piv], M[c]
+                for rr in range(3):
+                    if rr != c:
+                        f = M[rr][c] / M[c][c]
+                        for cc in range(c, 4):
+                            M[rr][cc] -= f * M[c][cc]
+            if not ok:
+                break
+            step = [max(-30.0, min(30.0, M[i][3] / M[i][i])) for i in range(3)]
+            p = max(-185.0, min(185.0, p + step[0]))
+            r = max(-170.0, min(170.0, r + step[1]))
+            b = max(-170.0, min(170.0, b + step[2]))
+        return best
+
+    starts = [(float(pitch), float(roll), float(bend)),
+              (float(pitch) - 35, float(roll), float(bend) + 35),
+              (float(pitch) + 35, float(roll), float(bend) - 35),
+              (float(pitch), float(roll) + 25, float(bend)),
+              (float(pitch), float(roll) - 25, float(bend)),
+              (-150.0, float(roll), 110.0), (-95.0, float(roll), 60.0),
+              (-40.0, float(roll), 95.0), (30.0, float(roll), -60.0)]
+    best = None
+    for s in starts:
+        cand = try_solve(*s)
+        if best is None or cand[0] < best[0]:
+            best = cand
+        if best[0] < 0.004:  # residual < ~0.06 units: good enough
+            break
+    _, p, r, b = best
+    return round(p, 1), round(r, 1), round(b, 1)
+
 def fix_pose(pose):
-    """Convert a pose's INTENT (hip offset) into stored legacy values.
+    """Pose intent -> internal flat-bone pose (PAL units, rest pivots
+    as origin): {part: {"pos": (dx,dy,dz), "pitch","yaw","roll","bend"}}."""
+    t = pose.get("torso", {})
+    tp, ty, tr = t.get("pitch", 0), t.get("yaw", 0), t.get("roll", 0)
+    hip = (0.0, 12 + t.get("y", 0), t.get("z", 0))
+    Rt = _rot(tp, ty, tr)
+    pivot = _sub(hip, _mv(Rt, (0, -12, 0)))     # torso pivot world pos
+    torso_pos = _sub(pivot, (0, 24, 0))
+    out = {"torso": {"pos": torso_pos, "pitch": tp, "yaw": ty, "roll": tr,
+                     "bend": t.get("bend", 0)}}
+    h = pose.get("head", {})
+    out["head"] = {"pos": torso_pos,
+                   "pitch": h.get("pitch", tp), "yaw": h.get("yaw", 0),
+                   "roll": h.get("roll", 0), "bend": 0}
+    for side, sgn in (("right", 1), ("left", -1)):
+        d = pose.get(side + "Leg", {})
+        root = (2 * sgn, hip[1], hip[2])
+        pitch, bend = d.get("pitch", 0), d.get("bend", 0)
+        roll = d.get("roll", 0)
+        if "plant" in d:
+            pitch, roll, bend = _ik_solve(root, d["plant"], pitch,
+                                          d.get("yaw", 0), roll, bend)
+        out[side + "Leg"] = {"pos": (0.0, hip[1] - 12, hip[2]),
+                             "pitch": pitch, "yaw": d.get("yaw", 0),
+                             "roll": roll, "bend": bend}
+        d = pose.get(side + "Arm", {})
+        shoulder = _add(pivot, _mv(Rt, (5 * sgn, -2, 0)))
+        pitch, bend = d.get("pitch", 0), d.get("bend", 0)
+        roll = d.get("roll", 0)
+        if "plant" in d:
+            pitch, roll, bend = _ik_solve(shoulder, d["plant"], pitch,
+                                          d.get("yaw", 0), roll, bend)
+        out[side + "Arm"] = {"pos": _sub(shoulder, (5 * sgn, 22, 0)),
+                             "pitch": pitch, "yaw": d.get("yaw", 0),
+                             "roll": roll, "bend": bend}
+    for part in out:  # tidy numbers for the JSON output
+        ip = out[part]
+        ip["pos"] = tuple(round(v, 2) for v in ip["pos"])
+        ip["pitch"] = round(ip["pitch"], 1)
+        ip["yaw"] = round(ip["yaw"], 1)
+        ip["roll"] = round(ip["roll"], 1)
+        ip["bend"] = round(ip["bend"], 1)
+    return out
 
-    Pose tables below specify torso pitch plus the desired HIP offset
-    (torso "y"/"z" = hip displacement from the neutral hip point (12, 0),
-    in model units). The torso rotates about the body origin, 12 units
-    below the hip, so the stored torso translation must compensate the
-    rotation arc or the torso visually detaches from the legs:
 
-        hip = (torso_y + 12*cos(pitch), torso_z + 12*sin(pitch))
-        =>  torso_y = hip_y - 12*cos(pitch),  torso_z = hip_z - 12*sin(pitch)
+def _pose_sequence(pose_a, pose_b):
+    """(tick, internal pose) keyframes of the infinite bounce:
+    tick 0 neutral -> LOOP_START pose A -> A/B every BOUNCE_HALF_PERIOD
+    ticks, ending on pose A at END_TICK so isLoop wraps seamlessly."""
+    cache = {}
 
-    (Fitted exactly, to ~0.02 units, against the built-in Blender-exported
-    "twerk" emote: legZ == torsoZ + 12*sin(pitch) at every keyframe.)
-    Legs get the same hip point (x = rest pivot, y = hip_y, z = hip_z) so
-    waist and legs always stay connected at any pitch.
-    """
-    p = copy.deepcopy(pose)
-    torso = p.get("torso", {})
-    th = math.radians(torso.get("pitch", 0))
-    hip_y = 12 + torso.pop("y", 0)   # intent: hip height (rest = 12)
-    hip_z = torso.pop("z", 0)        # intent: hip forward/back (rest = 0)
-    torso["y"] = round(hip_y - 12 * math.cos(th), 2)
-    torso["z"] = round(hip_z - 12 * math.sin(th), 2)
-    p["torso"] = torso
-    for leg, x_rest in (("rightLeg", -1.9), ("leftLeg", 1.9)):
-        if leg in p:
-            p[leg].setdefault("x", x_rest)
-            p[leg]["y"] = round(hip_y, 2)
-            p[leg]["z"] = round(hip_z, 2)
-    return p
+    def fx(p):
+        if id(p) not in cache:
+            cache[id(p)] = fix_pose(p)
+        return cache[id(p)]
 
-
-def bounce_moves(pose_a, pose_b):
-    """Infinite loop: tick 0 neutral -> LOOP_START pose A -> A/B bounce only.
-
-    The last keyframe (END_TICK) is pose A again, exactly like at LOOP_START,
-    and the emote has isLoop=True with returnTick=LOOP_START, so Emotecraft
-    repeats the bounce forever until the player moves/cancels. No settle or
-    auto-finish: the duration is endless. Every pose passes through
-    fix_pose() so torso/legs stay connected at any pitch.
-    """
-    moves = []
-    moves.append({"tick": 0, "easing": EASING, **fix_pose(NEUTRAL)})
-    moves.append({"tick": LOOP_START, "easing": EASING, **fix_pose(pose_a)})
+    seq = [(0, NEUTRAL), (LOOP_START, pose_a)]
     tick = LOOP_START + BOUNCE_HALF_PERIOD
-    thrust_b = True  # first bounce goes to pose B; role B poses are phased to match
+    thrust_b = True  # first bounce goes to pose B; B poses are phased to match
     while tick <= END_TICK:
-        src = pose_b if thrust_b else pose_a
-        moves.append({"tick": tick, "easing": EASING, **fix_pose(src)})
+        seq.append((tick, pose_b if thrust_b else pose_a))
         thrust_b = not thrust_b
         tick += BOUNCE_HALF_PERIOD
-    return moves
+    return [(t, fx(p)) for t, p in seq]
+
+
+# KAP (legacy) rest defaults, from PAL's PlayerAnimatorLoader: legacy
+# positions are ABSOLUTE model coords in the KAP frame (x flipped,
+# y measured down from the shoulders line).  Loader conversion:
+#   PAL dx = legacy_x - def_x ; PAL dy = -(legacy_y - def_y) ;
+#   PAL dz = legacy_z - def_z ; rotations/bend pass through verbatim.
+_LEGACY_DEF = {
+    "rightArm": (-5, 2, 0), "leftArm": (5, 2, 0),
+    "rightLeg": (-1.9, 12, 0.1), "leftLeg": (1.9, 12, 0.1),
+    "torso": (0, 0, 0), "head": (0, 0, 0),
+}
+
+
+def _legacy_part(name, ip):
+    dx, dy, dz = ip["pos"]
+    ex, ey, ez = _LEGACY_DEF[name]
+    part = {"x": round(dx + ex, 2), "y": round(ey - dy, 2),
+            "z": round(dz + ez, 2),
+            "pitch": ip["pitch"], "yaw": ip["yaw"], "roll": ip["roll"]}
+    if ip["bend"]:
+        part["bend"] = ip["bend"]
+    return part
 
 
 def build_legacy(name, description, pose_a, pose_b):
+    moves = []
+    for tick, ip in _pose_sequence(pose_a, pose_b):
+        move = {"tick": tick, "easing": EASING}
+        for part, vals in ip.items():
+            move[part] = _legacy_part(part, vals)
+        moves.append(move)
     return {
         "version": 3,
         "name": name,
@@ -1278,44 +972,37 @@ def build_legacy(name, description, pose_a, pose_b):
             "returnTick": LOOP_START,
             "degrees": True,
             "nsfw": True,
-            "moves": bounce_moves(pose_a, pose_b),
+            "moves": moves,
         },
     }
 
 
+_PAL_NAME = {"torso": "torso", "head": "head", "rightArm": "right_arm",
+             "leftArm": "left_arm", "rightLeg": "right_leg",
+             "leftLeg": "left_leg"}
+PAL_EASING = "easeInOutSine"
+
+
 def build_pal(anim_id, name, description, pose_a, pose_b):
-    """Same choreography as a Blockbench/GeckoLib animation for PAL loaders."""
-    moves = bounce_moves(pose_a, pose_b)
+    """Same choreography as a Blockbench/GeckoLib animation for PAL loaders.
+    Positions in blocks (model units / 16), rotations/bend in degrees."""
     bones = {}
-    for move in moves:
-        t = f"{move['tick'] / 20:.2f}"
-        for legacy_name, values in move.items():
-            if legacy_name in ("tick", "easing"):
-                continue
-            bone = bones.setdefault(BONES_SNAKE[legacy_name], {})
-            rot = [values.get("pitch", 0), values.get("yaw", 0), values.get("roll", 0)]
-            bone.setdefault("rotation", {})[t] = {"easing": EASING, "vector": rot}
-            # Positions (PAL, in blocks): recover the hip intent from the
-            # stored legacy torso values (see fix_pose), then emit the offset
-            # that keeps the hips connected in PAL space, where the torso
-            # pivot sits at the shoulders (12 units above the hip):
-            #   torso offset = (0, dy - 12 + 12*cos(pitch), dz + 12*sin(pitch))
-            #   leg offset   = (0, dy, dz)          (hip shift is the leg shift)
-            if legacy_name in ("torso", "rightLeg", "leftLeg"):
-                torso = move.get("torso", {})
-                th = math.radians(torso.get("pitch", 0))
-                hip_y = torso.get("y", 0) + 12 * math.cos(th)
-                hip_z = torso.get("z", 0) + 12 * math.sin(th)
-                dy, dz = hip_y - 12, hip_z
-                if legacy_name == "torso":
-                    off = [0, dy - 12 + 12 * math.cos(th), dz + 12 * math.sin(th)]
-                else:
-                    off = [0, dy, dz]
-                if any(abs(v) > 0.01 for v in off):
-                    bone.setdefault("position", {})[t] = {
-                        "easing": EASING,
-                        "vector": [round(v / 16, 4) for v in off],
-                    }
+    for tick, ip in _pose_sequence(pose_a, pose_b):
+        t = f"{tick / 20:.2f}"
+        for part, vals in ip.items():
+            bone = bones.setdefault(_PAL_NAME[part], {})
+            bone.setdefault("position", {})[t] = {
+                "easing": PAL_EASING,
+                "vector": [round(v / 16, 4) for v in vals["pos"]],
+            }
+            bone.setdefault("rotation", {})[t] = {
+                "easing": PAL_EASING,
+                "vector": [vals["pitch"], vals["yaw"], vals["roll"]],
+            }
+            if vals["bend"]:
+                bone.setdefault("bend", {})[t] = {
+                    "easing": PAL_EASING, "value": vals["bend"],
+                }
     return {
         "format_version": "1.8.0",
         "geckolib_format_version": 2,
@@ -1328,11 +1015,13 @@ def build_pal(anim_id, name, description, pose_a, pose_b):
                     "description": description,
                     "author": "Elmortal",
                     "nsfw": True,
+                    "applyBendToOtherBones": False,
                 },
                 "bones": bones,
             }
         },
     }
+
 
 
 # ---------------------------------------------------------------- icon (PNG)

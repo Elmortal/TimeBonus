@@ -1,251 +1,269 @@
 #!/usr/bin/env python3
-"""
-Compatibility audit for the whole emote library ("ровно" check).
+"""Compatibility + realism audit for the generated emotes (v3, FK-based).
 
-Verifies, for every generated emote and every her/him pair:
-  1. Timing signature is IDENTICAL across all emotes (same begin/return/end/
-     stop ticks, same 8-tick A/B grid, same easing) -> partners stay in sync.
-  2. Loop is seamless: pose at tick 140 == pose at tick 12 (pose A), and the
-     tick-20 bounce pose (B) actually differs from A for both partners.
-  3. Every emote has its partner (30 complete pairs, 60 emotes).
-  4. Geometric anchors at tick 12 (torso pitch / y) match the design table
-     below within tolerance, so paired bodies share the intended planes:
-     supine bottom y ~ -3.8, stacked top y ~ +1.2, kneeling y ~ -1.6,
-     sitting y ~ -5, standing y ~ 0 (see generate_emotes.py).
-  5. Relational checks: stacked pairs keep a 3.5-6.5 unit body gap at A
-     (3.5-7.0 at B); sitting-on-supine pairs keep the lying partner's plane
-     0-4.2 units above the sitter's hip (see SIT_ON_SUPINE below).
-  6. zips/emotes-for-her.zip and emotes-for-him.zip contain exactly their
-     own gender's primary files (+INSTALL.txt), CRC-clean.
+Run:  python3 emotes/check_compat.py     (exit 0 = PASS)
 
-Run:  python3 check_compat.py     (exit code 0 = all compatible)
-Expected anchors were derived from the pose tables in generate_emotes.py;
-tolerances: pitch +/-8 deg, torso y +/-2.0 units (1/8 block).
+Checks every shipped file pair (legacy JSON + PAL JSON + PNG):
+  * structure/timing: infinite seamless A/B bounce on the shared tick grid
+  * FK from the FILE values: waist connected (leg pivots exactly on the
+    torso hip point), shoulders follow the torso transform
+  * contacts: limbs with a "plant" target in the pose tables actually end
+    at the target (bed/floor) in both poses, and planted feet/hands do not
+    slide between A and B (>1.6 units = fail, >0.8 = warning)
+  * no feet/hands sink through the support surface (dangling-feet poses
+    excepted, see DANGLING_OK)
+  * PAL flavour FK-matches the legacy flavour (joints within 0.35 units)
+  * role zips contain exactly the primary files + INSTALL.txt, byte-equal
 """
 import json
+import math
+import struct
 import sys
 import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import generate_emotes as g  # noqa: E402  (pose tables + FK helpers)
 
-PITCH_TOL = 8
-Y_TOL = 2.0
+FAIL = []
+WARN = []
 
-# pair key -> (her_pitch, her_y, him_pitch, him_y) at tick 12 (pose A)
-EXPECTED = {
-    "bed-scene":        (-89, -3.6, -88, -3.0),
-    "couple":           (-94, -4.2, -82,  0.8),
-    "pos-doggy":        ( 52, -1.6, -14, -1.6),
-    "pos-cowgirl":      ( -6, -4.5, -89, -3.6),
-    "pos-reversecowgirl": (14, -4.5, -89, -3.6),
-    "pos-spoon":        (-88, -3.2, -88, -3.0),
-    "pos-lotus":        (  2, -4.6,  -6, -6.0),
-    "pos-standing":     ( 48, -1.0, -16,  0.0),
-    "pos-legsup":       (-89, -3.8, -82,  0.6),
-    "pos-face2face":    (-88, -3.2, -88, -3.0),
-    "pos-lap":          ( 12, -5.2,  -4, -4.0),
-    "pos-edge":         (-89, -3.8, -24,  0.0),
-    "pos-prone":        ( 88, -2.6,  28, -1.8),
-    "pos-wall":         ( -6, -0.6, -10,  0.0),
-    "pos-deep":         (-90, -3.8, -80,  1.2),
-    "pos-scissors":     (-89, -3.8, -82,  1.2),
-    "pos-standingdoggy": (58, -0.8, -18,  0.0),
-    "pos-cowgirllean":  ( 38, -5.0, -89, -3.8),
-    "pos-revlean":      (-28, -5.0, -89, -3.8),
-    "pos-spoonrev":     (-88, -3.2, -88, -3.4),
-    "pos-recline":      ( 14, -5.0, -48, -3.0),
-    "pos-edgechair":    ( -6, -4.8, -20, -3.2),
-    "pos-bridge":       (-38,  1.5, -16, -1.6),
-    "pos-carry":        ( -8,  5.0, -12,  0.0),
-    "pos-oneleg":       (-12, -0.5, -14,  0.0),
-    "pos-sidescissor":  (-88, -3.2, -88, -3.0),
-    "pos-standver":     ( 52, -1.0,  -4, -4.0),
-    "pos-onshoulders":  (-89, -3.8, -82,  1.2),
-    "pos-kneelback":    (-10, -1.6, -18, -1.6),
-    "pos-pronebone":    ( 89, -3.4,  84,  1.0),
+
+def fail(msg):
+    FAIL.append(msg)
+
+
+def warn(msg):
+    WARN.append(msg)
+
+
+def dist(a, b):
+    return math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)))
+
+
+# --------------------------------------------------------------------- stems
+SPECIALS = {
+    "bed-scene-top": ("bed_scene_top", g.TOP_A, g.TOP_B),
+    "bed-scene-bottom": ("bed_scene_bottom", g.BOTTOM_A, g.BOTTOM_B),
+    "couple-boyfriend-top": ("couple_boyfriend_top", g.BOY_A, g.BOY_B),
+    "couple-girlfriend-bottom": ("couple_girlfriend_bottom", g.GIRL_A, g.GIRL_B),
 }
+STEMS = dict(SPECIALS)
+for stem, _name, _color, pose_a, pose_b, _sym in g.POSITIONS:
+    STEMS[stem] = (stem.replace("-", "_"), pose_a, pose_b)
 
-STACKED = {"couple", "pos-legsup", "pos-deep", "pos-scissors",
-           "pos-onshoulders", "pos-pronebone"}          # him plane = hers + ~5
-SIT_ON_SUPINE = {"pos-cowgirl", "pos-reversecowgirl",
-                 "pos-cowgirllean", "pos-revlean"}       # her sits on lying him
-
-
-def pair_of(stem):
-    """(pair_key, role) for a legacy stem."""
-    if stem == "bed-scene-bottom":
-        return "bed-scene", "her"
-    if stem == "bed-scene-top":
-        return "bed-scene", "him"
-    if stem == "couple-girlfriend-bottom":
-        return "couple", "her"
-    if stem == "couple-boyfriend-top":
-        return "couple", "him"
-    if stem.endswith("-her"):
-        return stem[:-4], "her"
-    if stem.endswith("-him"):
-        return stem[:-4], "him"
-    return stem, "?"
+PARTS = ("torso", "head", "rightArm", "leftArm", "rightLeg", "leftLeg")
+LEG_DEF = {"rightArm": (-5, 2, 0), "leftArm": (5, 2, 0),
+           "rightLeg": (-1.9, 12, 0.1), "leftLeg": (1.9, 12, 0.1),
+           "torso": (0, 0, 0), "head": (0, 0, 0)}
+PIVOT = {"rightArm": (5, 22, 0), "leftArm": (-5, 22, 0),
+         "rightLeg": (2, 12, 0), "leftLeg": (-2, 12, 0),
+         "torso": (0, 24, 0), "head": (0, 24, 0)}
+PAL_NAME = {"rightArm": "right_arm", "leftArm": "left_arm",
+            "rightLeg": "right_leg", "leftLeg": "left_leg",
+            "torso": "torso", "head": "head"}
+DANGLING_OK = {"pos-edge-her", "pos-edgechair-her", "pos-standver-her",
+               "pos-lap-her", "pos-lap-him"}
 
 
-def torso_at(data, tick):
-    """Torso pose at a tick, converted to HIP INTENT.
+def legacy_internal(move):
+    """File values -> PAL-unit internal pose (inverse loader conversion)."""
+    out = {}
+    for part in PARTS:
+        v = move.get(part, {})
+        ex, ey, ez = LEG_DEF[part]
+        out[part] = {
+            "pos": (v.get("x", ex) - ex, -(v.get("y", ey) - ey),
+                    v.get("z", ez) - ez),
+            "pitch": v.get("pitch", 0), "yaw": v.get("yaw", 0),
+            "roll": v.get("roll", 0), "bend": v.get("bend", 0),
+        }
+    return out
 
-    Stored legacy torso y/z include the pitch-arc compensation (see
-    fix_pose in generate_emotes.py): hip = torso + 12*(cos, sin)(pitch).
-    This returns {"pitch":..., "y": hip_offset_from_rest, "z": hip_z}
-    so it can be compared against the EXPECTED anchor table.
-    """
-    import math
-    move = next(m for m in data["emote"]["moves"] if m["tick"] == tick)
-    t = move.get("torso", {})
-    th = math.radians(t.get("pitch", 0))
-    return {
-        "pitch": t.get("pitch", 0),
-        "y": round(t.get("y", 0) + 12 * math.cos(th) - 12, 2),
-        "z": round(t.get("z", 0) + 12 * math.sin(th), 2),
-        "roll": t.get("roll", 0),
-    }
+
+def pal_internal(pal, anim_id, seconds):
+    anim = pal["animations"][anim_id]
+    t = f"{seconds:.2f}"
+    out = {}
+    for part in PARTS:
+        bone = anim["bones"].get(PAL_NAME[part], {})
+        pos = bone.get("position", {}).get(t, {}).get("vector", [0, 0, 0])
+        rot = bone.get("rotation", {}).get(t, {}).get("vector", [0, 0, 0])
+        bend = bone.get("bend", {}).get(t, {}).get("value", 0)
+        out[part] = {"pos": tuple(v * 16 for v in pos),
+                     "pitch": rot[0], "yaw": rot[1], "roll": rot[2],
+                     "bend": bend}
+    return out
+
+
+def joints(ip):
+    """World joint positions from an internal pose (FK)."""
+    torso = ip["torso"]
+    Rt = g._rot(torso["pitch"], torso["yaw"], torso["roll"])
+    pivot = g._add((0, 24, 0), torso["pos"])
+    hip = g._add(pivot, g._mv(Rt, (0, -12, 0)))
+    res = {"H": hip, "pivot": pivot}
+    for side, sgn in (("right", 1), ("left", -1)):
+        lp = ip[side + "Leg"]
+        root = g._add(PIVOT[side + "Leg"], lp["pos"])
+        R = g._rot(lp["pitch"], lp["yaw"], lp["roll"])
+        knee = g._add(root, g._mv(R, (0, -6, 0)))
+        foot = g._add(knee, g._mv(g._mm(R, g._rx(lp["bend"])), (0, -6, 0)))
+        res[side + "Leg"] = (root, knee, foot)
+        ap = ip[side + "Arm"]
+        aroot = g._add(PIVOT[side + "Arm"], ap["pos"])
+        shoulder = g._add(pivot, g._mv(Rt, (5 * sgn, -2, 0)))
+        R = g._rot(ap["pitch"], ap["yaw"], ap["roll"])
+        elbow = g._add(aroot, g._mv(R, (0, -6, 0)))
+        hand = g._add(elbow, g._mv(g._mm(R, g._rx(ap["bend"])), (0, -6, 0)))
+        res[side + "Arm"] = (aroot, shoulder, elbow, hand)
+    return res
+
+
+def check_stem(stem):
+    anim_id, pose_a, pose_b = STEMS[stem]
+    legacy = json.loads((HERE / f"{stem}.json").read_text())
+    pal = json.loads((HERE / f"{stem}_pal.json").read_text())
+    em = legacy["emote"]
+    # --- structure / timing -------------------------------------------------
+    if legacy.get("version") != 3 or not em.get("isLoop") \
+            or em.get("beginTick") != 12 or em.get("returnTick") != 12 \
+            or em.get("endTick") != 140 or em.get("stopTick") != 152 \
+            or not em.get("degrees"):
+        fail(f"{stem}: bad legacy timing header")
+    moves = {m["tick"]: m for m in em["moves"]}
+    expect_ticks = [0] + list(range(12, 141, 8))
+    if sorted(moves) != expect_ticks:
+        fail(f"{stem}: move ticks {sorted(moves)} != {expect_ticks}")
+    def strip(m):
+        return {k: v for k, v in (m or {}).items() if k != "tick"}
+    if strip(moves.get(12)) != strip(moves.get(140)):
+        fail(f"{stem}: tick12 != tick140 (loop not seamless)")
+    anim = pal["animations"][anim_id]
+    if anim.get("animation_length") != 7.0 or anim.get("loop") is not True:
+        fail(f"{stem}: bad PAL loop/length")
+    for bone in anim["bones"].values():
+        for t in ("0.00", "0.60", "1.00", "7.00"):
+            if t not in bone.get("rotation", {}):
+                fail(f"{stem}: PAL rotation keyframe {t} missing")
+                break
+    # --- FK: neutral rest, waist, shoulders ---------------------------------
+    j0 = joints(legacy_internal(moves[0]))
+    if dist(j0["H"], (0, 12, 0)) > 0.3 or dist(j0["rightLeg"][2], (2, 0, 0)) > 0.3:
+        fail(f"{stem}: tick0 is not the neutral rest pose")
+    ja = joints(legacy_internal(moves[12]))
+    jb = joints(legacy_internal(moves[20]))
+    pa = joints(pal_internal(pal, anim_id, 0.6))
+    pb = joints(pal_internal(pal, anim_id, 1.0))
+    for lbl, j in (("A", ja), ("B", jb)):
+        for side in ("rightLeg", "leftLeg"):
+            root = j[side][0]
+            if abs(root[1] - j["H"][1]) > 0.25 or abs(root[2] - j["H"][2]) > 0.25 \
+                    or abs(abs(root[0]) - 2) > 0.25:
+                fail(f"{stem} {lbl}: {side} pivot detached from hip "
+                     f"(gap y={root[1]-j['H'][1]:+.2f} z={root[2]-j['H'][2]:+.2f})")
+        for side in ("rightArm", "leftArm"):
+            if dist(j[side][0], j[side][1]) > 0.25:
+                fail(f"{stem} {lbl}: {side} pivot detached from shoulder "
+                     f"({dist(j[side][0], j[side][1]):.2f} units)")
+    # --- PAL parity ------------------------------------------------------------
+    for lbl, jl, jp in (("A", ja, pa), ("B", jb, pb)):
+        for key in ("rightLeg", "leftLeg"):
+            if dist(jl[key][2], jp[key][2]) > 0.35:
+                fail(f"{stem} {lbl}: PAL foot drift {dist(jl[key][2], jp[key][2]):.2f}")
+        for key in ("rightArm", "leftArm"):
+            if dist(jl[key][3], jp[key][3]) > 0.35:
+                fail(f"{stem} {lbl}: PAL hand drift {dist(jl[key][3], jp[key][3]):.2f}")
+    # bend parity at A/B
+    for tick, secs in ((12, "0.60"), (20, "1.00")):
+        for part in PARTS:
+            lv = moves[tick].get(part, {}).get("bend", 0)
+            pv = anim["bones"].get(PAL_NAME[part], {}).get("bend", {}) \
+                .get(secs, {}).get("value", 0)
+            if abs(lv - pv) > 0.6:
+                fail(f"{stem} tick{tick}: {part} bend legacy {lv} != PAL {pv}")
+    # --- plants: contact + no slide -------------------------------------------
+    for limb, idx in (("rightLeg", 2), ("leftLeg", 2),
+                      ("rightArm", 3), ("leftArm", 3)):
+        pa_plant = pose_a.get(limb, {}).get("plant")
+        pb_plant = pose_b.get(limb, {}).get("plant")
+        if pa_plant:
+            r = dist(ja[limb][idx], pa_plant)
+            if r > 1.6:
+                fail(f"{stem} A: {limb} misses plant by {r:.2f} (plant {pa_plant})")
+            elif r > 0.8:
+                warn(f"{stem} A: {limb} plant residual {r:.2f}")
+        if pb_plant:
+            r = dist(jb[limb][idx], pb_plant)
+            if r > 1.6:
+                fail(f"{stem} B: {limb} misses plant by {r:.2f} (plant {pb_plant})")
+            elif r > 0.8:
+                warn(f"{stem} B: {limb} plant residual {r:.2f}")
+        if pa_plant and pb_plant and tuple(pa_plant) == tuple(pb_plant):
+            s = dist(ja[limb][idx], jb[limb][idx])
+            if s > 1.6:
+                fail(f"{stem}: planted {limb} slides {s:.2f} units A->B")
+            elif s > 0.8:
+                warn(f"{stem}: planted {limb} slides {s:.2f} units A->B")
+    # --- support-surface clipping ----------------------------------------------
+    for lbl, j in (("A", ja), ("B", jb)):
+        for side in ("rightLeg", "leftLeg"):
+            if j[side][2][1] < -1.7 and stem not in DANGLING_OK:
+                fail(f"{stem} {lbl}: {side} foot under floor y={j[side][2][1]:.1f}")
+        for side in ("rightArm", "leftArm"):
+            if j[side][3][1] < -1.7:
+                fail(f"{stem} {lbl}: {side} hand under floor y={j[side][3][1]:.1f}")
+
+
+def check_png(stem):
+    data = (HERE / f"{stem}.png").read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        fail(f"{stem}.png: not a PNG")
+        return
+    w, h = struct.unpack(">II", data[16:24])
+    if (w, h) != (256, 256):
+        fail(f"{stem}.png: {w}x{h}, expected 256x256")
+
+
+def check_zip(which):
+    path = HERE.parent / "zips" / f"emotes-for-{which}.zip"
+    if not path.exists():
+        fail(f"missing {path}")
+        return
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        expect = []
+        for stem in STEMS:
+            is_her = ("-her" in stem) or stem.endswith("bottom") \
+                or stem.endswith("girlfriend-bottom")
+            if (which == "her") == is_her:
+                expect += [f"{stem}.json", f"{stem}.png"]
+        if sorted(names) != sorted(expect + ["INSTALL.txt"]):
+            fail(f"zip {which}: entry set mismatch "
+                 f"({len(names)} entries, expect {len(expect)+1})")
+            return
+        for stem in STEMS:
+            fn = f"{stem}.json"
+            if fn in names and z.read(fn) != (HERE / fn).read_bytes():
+                fail(f"zip {which}: {fn} differs from file")
 
 
 def main():
-    failures = []
-    stems = sorted(
-        p.name[:-5] for p in HERE.glob("*.json") if not p.name.endswith("_pal.json")
-    )
-    pairs = {}
-    for stem in stems:
-        key, role = pair_of(stem)
-        pairs.setdefault(key, {})[role] = stem
-
-    print(f"emotes: {len(stems)}, pairs: {len(pairs)}")
-    if len(stems) != 60:
-        failures.append(f"expected 60 emotes, found {len(stems)}")
-
-    # completeness + timing signature
-    signatures = {}
-    for stem in stems:
-        data = json.loads((HERE / f"{stem}.json").read_text())
-        e = data["emote"]
-        sig = (
-            e["beginTick"], e["returnTick"], e["endTick"], e["stopTick"],
-            e["isLoop"], e["degrees"], e["nsfw"],
-            tuple(m["tick"] for m in e["moves"]),
-            tuple(sorted({m.get("easing") for m in e["moves"]})),
-        )
-        signatures.setdefault(sig, []).append(stem)
-        # seamless loop: tick-140 pose == tick-12 pose (excluding tick/easing)
-        m12 = next(m for m in e["moves"] if m["tick"] == 12)
-        m140 = next(m for m in e["moves"] if m["tick"] == 140)
-        same = all(m12.get(b) == m140.get(b) for b in set(m12) | set(m140)
-                   if b not in ("tick", "easing"))
-        if not same:
-            failures.append(f"{stem}: loop not seamless (tick140 != tick12 pose)")
-        # PAL flavour exists and loops the same length
-        pal = json.loads((HERE / f"{stem}_pal.json").read_text())
-        anim = next(iter(pal["animations"].values()))
-        if anim["animation_length"] != e["endTick"] / 20 or anim["loop"] is not True:
-            failures.append(f"{stem}: PAL length/loop mismatch")
-    if len(signatures) != 1:
-        failures.append(
-            f"timing signatures differ: {len(signatures)} variants "
-            f"({[len(v) for v in signatures.values()]})"
-        )
-    else:
-        print("timing signature: identical for all emotes "
-              f"(begin/return/end/stop = {list(signatures)[0][:4]})")
-
-    # per-pair report
-    print(f"\n{'pair':24s} {'her pitch/y @A':18s} {'him pitch/y @A':18s} "
-          f"{'Δy@A':>6s} {'Δy@B':>6s}  result")
-    for key in sorted(pairs):
-        roles = pairs[key]
-        if set(roles) != {"her", "him"}:
-            failures.append(f"{key}: incomplete pair {sorted(roles)}")
-            continue
-        data = {r: json.loads((HERE / f"{roles[r]}.json").read_text())
-                for r in ("her", "him")}
-        a = {r: torso_at(data[r], 12) for r in ("her", "him")}
-        b = {r: torso_at(data[r], 20) for r in ("her", "him")}
-        dy_a = a["him"].get("y", 0) - a["her"].get("y", 0)
-        dy_b = b["him"].get("y", 0) - b["her"].get("y", 0)
-        problems = []
-        # phase change on the bounce tick for both partners
-        for r in ("her", "him"):
-            if a[r] == b[r]:
-                problems.append(f"{r} does not change pose at tick 20")
-        # waist connection: leg pivots must sit exactly on the hip point
-        # implied by the torso transform (this was the "torso flies away" bug)
-        for r in ("her", "him"):
-            for tick, intent in ((12, a[r]), (20, b[r])):
-                mv = next(m for m in data[r]["emote"]["moves"] if m["tick"] == tick)
-                for leg in ("rightLeg", "leftLeg"):
-                    lv = mv.get(leg, {})
-                    if abs(lv.get("y", 12) - (12 + intent["y"])) > 0.05 or \
-                       abs(lv.get("z", 0) - intent["z"]) > 0.05:
-                        problems.append(
-                            f"{r} {leg} pivot (y={lv.get('y')}, z={lv.get('z')}) "
-                            f"!= hip (y={12 + intent['y']}, z={intent['z']}) "
-                            f"at tick {tick} — torso/legs disconnected")
-        # geometric anchors
-        exp = EXPECTED.get(key)
-        if exp is None:
-            problems.append("no EXPECTED anchor row (new pair not registered?)")
-        else:
-            hp, hy, mp, my = exp
-            for role, p_exp, y_exp in (("her", hp, hy), ("him", mp, my)):
-                if abs(a[role].get("pitch", 0) - p_exp) > PITCH_TOL:
-                    problems.append(
-                        f"{role} pitch {a[role].get('pitch', 0)} != {p_exp}±{PITCH_TOL}")
-                if abs(a[role].get("y", 0) - y_exp) > Y_TOL:
-                    problems.append(
-                        f"{role} y {a[role].get('y', 0)} != {y_exp}±{Y_TOL}")
-        # relational plane checks
-        if key in STACKED and not (3.5 <= dy_a <= 6.5 and 3.5 <= dy_b <= 7.0):
-            problems.append(f"stacked gap Δy A={dy_a:.1f} B={dy_b:.1f} out of [3.5,6.5]/[3.5,7.0]")
-        if key in SIT_ON_SUPINE:
-            if not (a["him"].get("pitch", 0) < -80 and b["him"].get("pitch", 0) < -80):
-                problems.append("sitting-on-supine: him must be supine (pitch < -80)")
-            # dy here is him_y - her_y: sitter's hip sits ~1 unit below his
-            # plane at rest (A), and he lifts while she sinks on the bounce (B).
-            for label, dy in (("A", dy_a), ("B", dy_b)):
-                if not (0.0 <= dy <= 4.2):
-                    problems.append(f"sitting-on-supine Δy@{label}={dy:.1f} out of [0,4.2]")
-        result = "OK" if not problems else "FAIL: " + "; ".join(problems)
-        failures.extend(f"{key}: {p}" for p in problems)
-        print(f"{key:24s} {a['her'].get('pitch',0):>4}/{a['her'].get('y',0):>5} @A      "
-              f"{a['him'].get('pitch',0):>4}/{a['him'].get('y',0):>5} @A      "
-              f"{dy_a:6.1f} {dy_b:6.1f}  {result}")
-
-    # zips
-    for gender, banned in (("her", ("-him", "boyfriend", "bed-scene-top")),
-                           ("him", ("-her", "girlfriend", "-bottom"))):
-        zpath = ROOT / "zips" / f"emotes-for-{gender}.zip"
-        if not zpath.exists():
-            failures.append(f"missing {zpath}")
-            continue
-        with zipfile.ZipFile(zpath) as zf:
-            names = zf.namelist()
-            bad_crc = zf.testzip()
-        leaks = [n for n in names if any(b in n for b in banned)]
-        expected_entries = 2 * sum(1 for s in stems if pair_of(s)[1] == gender) + 1
-        if bad_crc or leaks or len(names) != expected_entries:
-            failures.append(
-                f"zip {gender}: entries={len(names)} (want {expected_entries}), "
-                f"crc={bad_crc}, leaks={leaks}")
-        else:
-            print(f"zip emotes-for-{gender}.zip: {len(names)} entries OK")
-
-    print()
-    if failures:
-        print(f"COMPATIBILITY: FAIL ({len(failures)} problems)")
-        for f in failures:
-            print(" -", f)
+    for stem in sorted(STEMS):
+        check_stem(stem)
+        check_png(stem)
+    check_zip("her")
+    check_zip("him")
+    print(f"checked {len(STEMS)} emotes (legacy+PAL+PNG), zips her/him")
+    for w in WARN:
+        print("  WARN:", w)
+    if FAIL:
+        print(f"FAIL ({len(FAIL)} problems):")
+        for f in FAIL:
+            print("  ", f)
         return 1
-    print(f"COMPATIBILITY: PASS — {len(stems)} emotes / {len(pairs)} pairs, "
-          "one timing grid, seamless loops, anchors within tolerance.")
+    print("PASS: structure, FK contacts, no planted-limb slide, PAL parity, zips")
     return 0
 
 
