@@ -15,6 +15,10 @@ Outputs, in this folder:
   couple-girlfriend-bottom.png   wheel icon with venus glyph
   couple-boyfriend-top_pal.json     PAL flavour of the boyfriend emote
   couple-girlfriend-bottom_pal.json PAL flavour of the girlfriend emote
+  pos-*.json / pos-*_pal.json / pos-*.png
+                                    position library: doggy, cowgirl, reverse
+                                    cowgirl, spooning, lotus, standing —
+                                    two roles (her/him) each, same tick grid
 
 Install ONE flavour per role into  .minecraft/emotes/  (see README.md here).
 
@@ -156,6 +160,334 @@ GIRL_SETTLE = {
     "rightLeg": {"pitch": 55, "roll": -14, "bend": 45},
     "leftLeg":  {"pitch": 55, "roll": 14, "bend": 45},
 }
+
+# --- Position library: six more couple poses, two roles each ---------------
+# Convention (same as above): pose A at tick 12, pose B on the bounce at
+# tick 20, settle at tick 132. Both roles hit A/B on the same ticks, so any
+# pair — even mixed across positions of the same family — stays in sync.
+# Roles: "her" = girlfriend-bottom variant, "him" = boyfriend-top variant.
+
+DOGGY_HER_A = {  # on all fours, hips down
+    "torso":    {"pitch": 52, "y": -1.6},
+    "head":     {"pitch": -32},
+    "rightArm": {"pitch": -72, "roll": 10, "bend": 18},
+    "leftArm":  {"pitch": -72, "roll": -10, "bend": 18},
+    "rightLeg": {"pitch": -48, "roll": -6, "bend": 88},   # kneeling, shins folded back
+    "leftLeg":  {"pitch": -48, "roll": 6, "bend": 88},
+}
+DOGGY_HER_B = {  # hips pushed up/back on his thrust
+    "torso":    {"pitch": 66, "y": -0.9, "z": 1.6},
+    "head":     {"pitch": -42, "roll": 6},
+    "rightArm": {"pitch": -84, "roll": 12, "bend": 26},
+    "leftArm":  {"pitch": -84, "roll": -12, "bend": 26},
+    "rightLeg": {"pitch": -58, "roll": -8, "bend": 96},
+    "leftLeg":  {"pitch": -58, "roll": 8, "bend": 96},
+}
+DOGGY_HER_SETTLE = {
+    "torso":    {"pitch": 56, "y": -1.4, "z": 0.8},
+    "head":     {"pitch": -26, "roll": 14},
+    "rightArm": {"pitch": -66, "roll": 10, "bend": 14},
+    "leftArm":  {"pitch": -66, "roll": -10, "bend": 14},
+    "rightLeg": {"pitch": -50, "roll": -6, "bend": 84},
+    "leftLeg":  {"pitch": -50, "roll": 6, "bend": 84},
+}
+DOGGY_HIM_A = {  # kneeling upright behind her, leaning in
+    "torso":    {"pitch": -14, "y": -1.6},
+    "head":     {"pitch": 18},
+    "rightArm": {"pitch": 52, "roll": 12, "bend": 28},     # hands reaching to her hips/waist
+    "leftArm":  {"pitch": 52, "roll": -12, "bend": 28},
+    "rightLeg": {"pitch": 14, "roll": -8, "bend": 90},     # kneeling, thighs vertical
+    "leftLeg":  {"pitch": 14, "roll": 8, "bend": 90},
+}
+DOGGY_HIM_B = {  # thrust forward
+    "torso":    {"pitch": -26, "y": -0.9, "z": 2.4},
+    "head":     {"pitch": 24, "roll": -5},
+    "rightArm": {"pitch": 62, "roll": 15, "bend": 36},
+    "leftArm":  {"pitch": 62, "roll": -15, "bend": 36},
+    "rightLeg": {"pitch": 22, "roll": -10, "bend": 98},
+    "leftLeg":  {"pitch": 22, "roll": 10, "bend": 98},
+}
+DOGGY_HIM_SETTLE = {
+    "torso":    {"pitch": -17, "y": -1.4, "z": 1},
+    "head":     {"pitch": 16, "roll": 9},
+    "rightArm": {"pitch": 44, "roll": 12, "bend": 22},
+    "leftArm":  {"pitch": 44, "roll": -12, "bend": 22},
+    "rightLeg": {"pitch": 16, "roll": -8, "bend": 86},
+    "leftLeg":  {"pitch": 16, "roll": 8, "bend": 86},
+}
+
+COWGIRL_HER_A = {  # sitting astride facing him, hands on his chest
+    "torso":    {"pitch": -6, "y": -4.5},
+    "head":     {"pitch": -14},
+    "rightArm": {"pitch": 38, "roll": 10, "bend": 42},
+    "leftArm":  {"pitch": 38, "roll": -10, "bend": 42},
+    "rightLeg": {"pitch": 78, "roll": -34, "bend": 66},    # thighs wide, shins down his sides
+    "leftLeg":  {"pitch": 78, "roll": 34, "bend": 66},
+}
+COWGIRL_HER_B = {  # bouncing down
+    "torso":    {"pitch": 4, "y": -6.2, "z": 1.2},
+    "head":     {"pitch": -24, "roll": 5},
+    "rightArm": {"pitch": 46, "roll": 13, "bend": 52},
+    "leftArm":  {"pitch": 46, "roll": -13, "bend": 52},
+    "rightLeg": {"pitch": 84, "roll": -38, "bend": 74},
+    "leftLeg":  {"pitch": 84, "roll": 38, "bend": 74},
+}
+COWGIRL_HER_SETTLE = {
+    "torso":    {"pitch": -2, "y": -5, "z": 0.6},
+    "head":     {"pitch": -12, "roll": 15},
+    "rightArm": {"pitch": 30, "roll": 10, "bend": 36},
+    "leftArm":  {"pitch": 30, "roll": -10, "bend": 36},
+    "rightLeg": {"pitch": 76, "roll": -30, "bend": 60},
+    "leftLeg":  {"pitch": 76, "roll": 30, "bend": 60},
+}
+COWGIRL_HIM_A = {  # lying under her, hands on her hips
+    "torso":    {"pitch": -89, "y": -3.6},
+    "head":     {"pitch": -6},
+    "rightArm": {"pitch": -118, "roll": 24, "bend": 58},
+    "leftArm":  {"pitch": -118, "roll": -24, "bend": 58},
+    "rightLeg": {"pitch": 16, "roll": -16, "bend": 24},
+    "leftLeg":  {"pitch": 16, "roll": 16, "bend": 24},
+}
+COWGIRL_HIM_B = {  # lifting his hips into her bounce
+    "torso":    {"pitch": -82, "y": -2.6, "z": 1.8},
+    "head":     {"pitch": -14, "roll": -6},
+    "rightArm": {"pitch": -126, "roll": 28, "bend": 66},
+    "leftArm":  {"pitch": -126, "roll": -28, "bend": 66},
+    "rightLeg": {"pitch": 22, "roll": -19, "bend": 30},
+    "leftLeg":  {"pitch": 22, "roll": 19, "bend": 30},
+}
+COWGIRL_HIM_SETTLE = {
+    "torso":    {"pitch": -88, "y": -3.4},
+    "head":     {"pitch": -10, "roll": 12},
+    "rightArm": {"pitch": -108, "roll": 22, "bend": 50},
+    "leftArm":  {"pitch": -108, "roll": -22, "bend": 50},
+    "rightLeg": {"pitch": 14, "roll": -14, "bend": 20},
+    "leftLeg":  {"pitch": 14, "roll": 14, "bend": 20},
+}
+
+REVCOWGIRL_HER_A = {  # sitting astride facing away, leaning back on him
+    "torso":    {"pitch": 14, "y": -4.5},
+    "head":     {"pitch": -34, "roll": -8},
+    "rightArm": {"pitch": -58, "roll": 16, "bend": 22},    # hands braced behind on his legs
+    "leftArm":  {"pitch": -58, "roll": -16, "bend": 22},
+    "rightLeg": {"pitch": 78, "roll": -34, "bend": 66},
+    "leftLeg":  {"pitch": 78, "roll": 34, "bend": 66},
+}
+REVCOWGIRL_HER_B = {  # bouncing, head thrown back toward him
+    "torso":    {"pitch": 22, "y": -6.2, "z": -1.2},
+    "head":     {"pitch": -44, "roll": 6},
+    "rightArm": {"pitch": -66, "roll": 18, "bend": 30},
+    "leftArm":  {"pitch": -66, "roll": -18, "bend": 30},
+    "rightLeg": {"pitch": 84, "roll": -38, "bend": 74},
+    "leftLeg":  {"pitch": 84, "roll": 38, "bend": 74},
+}
+REVCOWGIRL_HER_SETTLE = {
+    "torso":    {"pitch": 16, "y": -5},
+    "head":     {"pitch": -28, "roll": 16},
+    "rightArm": {"pitch": -50, "roll": 14, "bend": 18},
+    "leftArm":  {"pitch": -50, "roll": -14, "bend": 18},
+    "rightLeg": {"pitch": 76, "roll": -30, "bend": 60},
+    "leftLeg":  {"pitch": 76, "roll": 30, "bend": 60},
+}
+REVCOWGIRL_HIM_A = {  # lying under her, looking along her back, hands on her thighs
+    "torso":    {"pitch": -89, "y": -3.6},
+    "head":     {"pitch": 18},
+    "rightArm": {"pitch": -112, "roll": 22, "bend": 52},
+    "leftArm":  {"pitch": -112, "roll": -22, "bend": 52},
+    "rightLeg": {"pitch": 16, "roll": -16, "bend": 24},
+    "leftLeg":  {"pitch": 16, "roll": 16, "bend": 24},
+}
+REVCOWGIRL_HIM_B = {
+    "torso":    {"pitch": -82, "y": -2.6, "z": 1.8},
+    "head":     {"pitch": 26, "roll": -6},
+    "rightArm": {"pitch": -120, "roll": 26, "bend": 60},
+    "leftArm":  {"pitch": -120, "roll": -26, "bend": 60},
+    "rightLeg": {"pitch": 22, "roll": -19, "bend": 30},
+    "leftLeg":  {"pitch": 22, "roll": 19, "bend": 30},
+}
+REVCOWGIRL_HIM_SETTLE = {
+    "torso":    {"pitch": -88, "y": -3.4},
+    "head":     {"pitch": 14, "roll": 11},
+    "rightArm": {"pitch": -104, "roll": 20, "bend": 46},
+    "leftArm":  {"pitch": -104, "roll": -20, "bend": 46},
+    "rightLeg": {"pitch": 14, "roll": -14, "bend": 20},
+    "leftLeg":  {"pitch": 14, "roll": 14, "bend": 20},
+}
+
+SPOON_HER_A = {  # front spoon, lying on her side facing away, head tucked
+    "torso":    {"pitch": -88, "roll": 72, "y": -3.2},
+    "head":     {"pitch": -12, "roll": -12},
+    "rightArm": {"pitch": 36, "roll": 14, "bend": 64},     # hugging her pillow/front arm
+    "leftArm":  {"pitch": 28, "roll": -10, "bend": 56},
+    "rightLeg": {"pitch": 36, "roll": -10, "bend": 48},
+    "leftLeg":  {"pitch": 32, "roll": 8, "bend": 44},
+}
+SPOON_HER_B = {  # pushing her hips back into him
+    "torso":    {"pitch": -88, "roll": 64, "y": -2.8, "z": -1.4},
+    "head":     {"pitch": -20, "roll": -18},
+    "rightArm": {"pitch": 44, "roll": 16, "bend": 72},
+    "leftArm":  {"pitch": 34, "roll": -12, "bend": 62},
+    "rightLeg": {"pitch": 44, "roll": -11, "bend": 58},
+    "leftLeg":  {"pitch": 40, "roll": 9, "bend": 54},
+}
+SPOON_HER_SETTLE = {
+    "torso":    {"pitch": -88, "roll": 70, "y": -3.1, "z": -0.6},
+    "head":     {"pitch": -14, "roll": -14},
+    "rightArm": {"pitch": 38, "roll": 14, "bend": 66},
+    "leftArm":  {"pitch": 30, "roll": -10, "bend": 58},
+    "rightLeg": {"pitch": 38, "roll": -10, "bend": 50},
+    "leftLeg":  {"pitch": 34, "roll": 8, "bend": 46},
+}
+SPOON_HIM_A = {  # back spoon behind her, same side roll
+    "torso":    {"pitch": -88, "roll": 72, "y": -3},
+    "head":     {"pitch": -8, "roll": 10},
+    "rightArm": {"pitch": 48, "roll": 20, "bend": 78},     # arm around her waist
+    "leftArm":  {"pitch": -150, "roll": -14, "bend": 70},  # other arm tucked under his head
+    "rightLeg": {"pitch": 34, "roll": -8, "bend": 42},
+    "leftLeg":  {"pitch": 30, "roll": 6, "bend": 38},
+}
+SPOON_HIM_B = {  # gentle thrusting from behind
+    "torso":    {"pitch": -88, "roll": 80, "y": -2.6, "z": 2},
+    "head":     {"pitch": -14, "roll": 16},
+    "rightArm": {"pitch": 56, "roll": 23, "bend": 86},
+    "leftArm": {"pitch": -158, "roll": -16, "bend": 76},
+    "rightLeg": {"pitch": 42, "roll": -10, "bend": 52},
+    "leftLeg":  {"pitch": 38, "roll": 8, "bend": 48},
+}
+SPOON_HIM_SETTLE = {
+    "torso":    {"pitch": -88, "roll": 74, "y": -2.9, "z": 0.8},
+    "head":     {"pitch": -10, "roll": 12},
+    "rightArm": {"pitch": 50, "roll": 20, "bend": 80},
+    "leftArm":  {"pitch": -152, "roll": -14, "bend": 72},
+    "rightLeg": {"pitch": 36, "roll": -8, "bend": 44},
+    "leftLeg": {"pitch": 32, "roll": 6, "bend": 40},
+}
+
+LOTUS_HIM_A = {  # sitting cross-legged upright, holding her on his lap
+    "torso":    {"pitch": -6, "y": -6},
+    "head":     {"pitch": 10},
+    "rightArm": {"pitch": 46, "roll": 18, "bend": 74},     # arms around her back
+    "leftArm":  {"pitch": 46, "roll": -18, "bend": 74},
+    "rightLeg": {"pitch": 76, "roll": -26, "bend": 104},   # crossed legs
+    "leftLeg":  {"pitch": 76, "roll": 26, "bend": 104},
+}
+LOTUS_HIM_B = {  # swaying with her bounce
+    "torso":    {"pitch": -2, "roll": 5, "y": -5.6, "z": 1},
+    "head":     {"pitch": 14, "roll": -8},
+    "rightArm": {"pitch": 52, "roll": 20, "bend": 80},
+    "leftArm": {"pitch": 52, "roll": -20, "bend": 80},
+    "rightLeg": {"pitch": 80, "roll": -28, "bend": 110},
+    "leftLeg": {"pitch": 80, "roll": 28, "bend": 110},
+}
+LOTUS_HIM_SETTLE = {
+    "torso":    {"pitch": -5, "y": -5.9},
+    "head":     {"pitch": 12, "roll": 10},
+    "rightArm": {"pitch": 42, "roll": 17, "bend": 68},
+    "leftArm":  {"pitch": 42, "roll": -17, "bend": 68},
+    "rightLeg": {"pitch": 74, "roll": -25, "bend": 100},
+    "leftLeg": {"pitch": 74, "roll": 25, "bend": 100},
+}
+LOTUS_HER_A = {  # sitting on his lap facing him, arms round his neck
+    "torso":    {"pitch": 2, "y": -4.6},
+    "head":     {"pitch": -16, "roll": 12},
+    "rightArm": {"pitch": 66, "roll": 12, "bend": 84},
+    "leftArm":  {"pitch": 66, "roll": -12, "bend": 84},
+    "rightLeg": {"pitch": 58, "roll": -20, "bend": 78},    # legs wrapped around him
+    "leftLeg":  {"pitch": 58, "roll": 20, "bend": 78},
+}
+LOTUS_HER_B = {  # bouncing on his lap
+    "torso":    {"pitch": 10, "y": -6, "z": 1.4},
+    "head":     {"pitch": -26, "roll": -6},
+    "rightArm": {"pitch": 72, "roll": 14, "bend": 90},
+    "leftArm":  {"pitch": 72, "roll": -14, "bend": 90},
+    "rightLeg": {"pitch": 64, "roll": -23, "bend": 86},
+    "leftLeg": {"pitch": 64, "roll": 23, "bend": 86},
+}
+LOTUS_HER_SETTLE = {
+    "torso":    {"pitch": 5, "y": -5, "z": 0.6},
+    "head":     {"pitch": -14, "roll": 17},
+    "rightArm": {"pitch": 58, "roll": 12, "bend": 76},
+    "leftArm":  {"pitch": 58, "roll": -12, "bend": 76},
+    "rightLeg": {"pitch": 54, "roll": -18, "bend": 70},
+    "leftLeg": {"pitch": 54, "roll": 18, "bend": 70},
+}
+
+STANDING_HER_A = {  # bent over, leaning hands on the bed/edge in front
+    "torso":    {"pitch": 48, "y": -1, "z": 1},
+    "head":     {"pitch": -36},                            # looking back up at him
+    "rightArm": {"pitch": -64, "roll": 10, "bend": 16},
+    "leftArm":  {"pitch": -64, "roll": -10, "bend": 16},
+    "rightLeg": {"pitch": -44, "roll": -7, "bend": 10},   # legs straight, countering torso
+    "leftLeg":  {"pitch": -44, "roll": 7, "bend": 10},
+}
+STANDING_HER_B = {  # hips pushed up/back into him
+    "torso":    {"pitch": 60, "y": -0.4, "z": 2},
+    "head":     {"pitch": -48, "roll": 6},
+    "rightArm": {"pitch": -76, "roll": 12, "bend": 22},
+    "leftArm":  {"pitch": -76, "roll": -12, "bend": 22},
+    "rightLeg": {"pitch": -54, "roll": -8, "bend": 14},
+    "leftLeg":  {"pitch": -54, "roll": 8, "bend": 14},
+}
+STANDING_HER_SETTLE = {
+    "torso":    {"pitch": 52, "y": -0.8, "z": 1.2},
+    "head":     {"pitch": -30, "roll": 13},
+    "rightArm": {"pitch": -58, "roll": 10, "bend": 12},
+    "leftArm":  {"pitch": -58, "roll": -10, "bend": 12},
+    "rightLeg": {"pitch": -46, "roll": -7, "bend": 8},
+    "leftLeg":  {"pitch": -46, "roll": 7, "bend": 8},
+}
+STANDING_HIM_A = {  # standing behind her, leaning over, hands on her waist
+    "torso":    {"pitch": -16},
+    "head":     {"pitch": 16},
+    "rightArm": {"pitch": 52, "roll": 14, "bend": 30},
+    "leftArm":  {"pitch": 52, "roll": -14, "bend": 30},
+    "rightLeg": {"pitch": 6, "roll": -9, "bend": 12},
+    "leftLeg":  {"pitch": 6, "roll": 9, "bend": 12},
+}
+STANDING_HIM_B = {  # thrusting forward
+    "torso":    {"pitch": -27, "z": 2.2},
+    "head":     {"pitch": 22, "roll": -5},
+    "rightArm": {"pitch": 60, "roll": 16, "bend": 38},
+    "leftArm":  {"pitch": 60, "roll": -16, "bend": 38},
+    "rightLeg": {"pitch": 10, "roll": -10, "bend": 18},
+    "leftLeg":  {"pitch": 10, "roll": 10, "bend": 18},
+}
+STANDING_HIM_SETTLE = {
+    "torso":    {"pitch": -19, "z": 1},
+    "head":     {"pitch": 14, "roll": 10},
+    "rightArm": {"pitch": 46, "roll": 13, "bend": 26},
+    "leftArm": {"pitch": 46, "roll": -13, "bend": 26},
+    "rightLeg": {"pitch": 5, "roll": -9, "bend": 10},
+    "leftLeg": {"pitch": 5, "roll": 9, "bend": 10},
+}
+
+# (stem, display name, blanket colour, pose A, pose B, settle, "mars"/"venus")
+POSITIONS = [
+    ("pos-doggy-her", "Поза: Собачка (она)", (198, 40, 64),
+     DOGGY_HER_A, DOGGY_HER_B, DOGGY_HER_SETTLE, "venus"),
+    ("pos-doggy-him", "Поза: Собачка (он)", (198, 40, 64),
+     DOGGY_HIM_A, DOGGY_HIM_B, DOGGY_HIM_SETTLE, "mars"),
+    ("pos-cowgirl-her", "Поза: Наездница (она сверху)", (226, 80, 140),
+     COWGIRL_HER_A, COWGIRL_HER_B, COWGIRL_HER_SETTLE, "venus"),
+    ("pos-cowgirl-him", "Поза: Наездница (он снизу)", (226, 80, 140),
+     COWGIRL_HIM_A, COWGIRL_HIM_B, COWGIRL_HIM_SETTLE, "mars"),
+    ("pos-reversecowgirl-her", "Поза: Обратная наездница (она сверху)", (150, 60, 180),
+     REVCOWGIRL_HER_A, REVCOWGIRL_HER_B, REVCOWGIRL_HER_SETTLE, "venus"),
+    ("pos-reversecowgirl-him", "Поза: Обратная наездница (он снизу)", (150, 60, 180),
+     REVCOWGIRL_HIM_A, REVCOWGIRL_HIM_B, REVCOWGIRL_HIM_SETTLE, "mars"),
+    ("pos-spoon-her", "Поза: Ложки (она спереди)", (52, 93, 198),
+     SPOON_HER_A, SPOON_HER_B, SPOON_HER_SETTLE, "venus"),
+    ("pos-spoon-him", "Поза: Ложки (он сзади)", (52, 93, 198),
+     SPOON_HIM_A, SPOON_HIM_B, SPOON_HIM_SETTLE, "mars"),
+    ("pos-lotus-her", "Поза: Лотос (она на коленях)", (200, 150, 40),
+     LOTUS_HER_A, LOTUS_HER_B, LOTUS_HER_SETTLE, "venus"),
+    ("pos-lotus-him", "Поза: Лотос (он сидя)", (200, 150, 40),
+     LOTUS_HIM_A, LOTUS_HIM_B, LOTUS_HIM_SETTLE, "mars"),
+    ("pos-standing-her", "Поза: Стоя у кровати (она)", (60, 170, 140),
+     STANDING_HER_A, STANDING_HER_B, STANDING_HER_SETTLE, "venus"),
+    ("pos-standing-him", "Поза: Стоя у кровати (он)", (60, 170, 140),
+     STANDING_HIM_A, STANDING_HIM_B, STANDING_HIM_SETTLE, "mars"),
+]
 
 # Bones whose x/y in the legacy format are absolute rest pivots, not offsets.
 LEGACY_ABSOLUTE = {"rightLeg": ("x", "y"), "leftLeg": ("x", "y")}
@@ -348,6 +680,11 @@ def main():
         "couple-girlfriend-bottom_pal.json": build_pal(
             "couple_girlfriend_bottom", "Пара: Девушка (снизу)", girl_desc, GIRL_A, GIRL_B, GIRL_SETTLE),
     }
+    for stem, name, _color, pose_a, pose_b, settle, _symbol in POSITIONS:
+        desc = f"18+ - поза для пары: {name}. Включите парную роль той же позы рядом, на той же кровати."
+        files[f"{stem}.json"] = build_legacy(name, desc, pose_a, pose_b, settle)
+        files[f"{stem}_pal.json"] = build_pal(
+            stem.replace("-", "_"), name, desc, pose_a, pose_b, settle)
     for filename, data in files.items():
         (HERE / filename).write_text(json.dumps(data, indent=2) + "\n")
         print("wrote", filename)
@@ -356,7 +693,9 @@ def main():
     make_icon(HERE / "bed-scene-bottom.png", (52, 93, 198))
     make_icon(HERE / "couple-boyfriend-top.png", (52, 93, 198), symbol="mars")
     make_icon(HERE / "couple-girlfriend-bottom.png", (226, 80, 140), symbol="venus")
-    print("wrote bed-scene-*.png / couple-*.png")
+    for stem, _name, color, _a, _b, _s, symbol in POSITIONS:
+        make_icon(HERE / f"{stem}.png", color, symbol=symbol)
+    print("wrote bed-scene-*.png / couple-*.png / pos-*.png")
 
 
 if __name__ == "__main__":
