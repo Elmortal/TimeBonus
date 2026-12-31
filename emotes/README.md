@@ -140,6 +140,12 @@ Edit `generate_emotes.py` and re-run `python3 generate_emotes.py`:
 
 - `BOUNCE_HALF_PERIOD = 8` — ticks between thrust poses (8 ≈ 150 bounces/min;
   try 10 for 120/min, 6 for 200/min).
+- **Torso `y`/`z` in pose tables are HIP offsets**, not stored values:
+  the generator (`fix_pose`) converts them with the pitch-arc compensation
+  `hip = torso + 12·(cos, sin)(pitch)` and moves leg pivots to the same hip
+  point — this is what keeps the torso attached to the legs at any pitch
+  (e.g. lying flat at pitch −90° needs stored torso +12/+12, not ±3).
+  The checker verifies waist=leg-pivot equality on every keyframe.
 - `TOP_A` / `TOP_B` / `BOTTOM_A` / `BOTTOM_B` — poses in degrees
   (`pitch` = bend forward/back, `yaw` = turn, `roll` = sideways tilt,
   `bend` = arm elbow bend, `y`/`z` = torso offsets in model units, 16 = 1 block).

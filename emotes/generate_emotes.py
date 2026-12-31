@@ -32,10 +32,16 @@ Install ONE flavour per role into  .minecraft/emotes/  (see README.md here).
 Tweak the choreography below and re-run:  python3 generate_emotes.py
 Rotations are in degrees (legacy) / Bedrock vectors (PAL):
   pitch = bend forward/back, yaw = turn, roll = tilt sideways.
-Translations in the legacy format are model units (16 = 1 block);
-the PAL format uses blocks, so the generator divides by 16.
+IMPORTANT (realism fix): in the pose tables, torso "y"/"z" are the desired
+HIP offset from neutral (0 = hips at rest height), NOT the stored values.
+fix_pose() converts them to stored translations with the pitch-arc
+compensation (hip = torso + 12*(cos,sin)(pitch)) and moves the leg pivots
+to the same hip point, so the torso never detaches from the legs.
+Translations are model units (16 = 1 block); PAL uses blocks (offset /16).
 """
+import copy
 import json
+import math
 import struct
 import uuid
 import zipfile
@@ -352,8 +358,8 @@ LEGSUP_HER_A = {  # on her back, legs straight up, gripping the headboard/sheets
 LEGSUP_HER_B = {  # legs pressed down toward her chest on his thrust
     "torso":    {"pitch": -93, "y": -4.4, "z": -1},
     "head":     {"pitch": -26, "roll": 12},
-    "rightArm": {"pitch": -174, "roll": 24, "bend": 96},
-    "leftArm":  {"pitch": -174, "roll": -24, "bend": 96},
+    "rightArm": {"pitch": -168, "roll": 24, "bend": 96},
+    "leftArm":  {"pitch": -168, "roll": -24, "bend": 96},
     "rightLeg": {"pitch": 96, "roll": -13, "bend": 34},
     "leftLeg":  {"pitch": 96, "roll": 13, "bend": 34},
 }
@@ -557,8 +563,8 @@ DEEP_HER_A = {  # legs pressed to chest
 DEEP_HER_B = {
     "torso":    {"pitch": -94, "y": -4.4, "z": -1},
     "head":     {"pitch": -28, "roll": 12},
-    "rightArm": {"pitch": -172, "roll": 24, "bend": 98},
-    "leftArm":  {"pitch": -172, "roll": -24, "bend": 98},
+    "rightArm": {"pitch": -166, "roll": 24, "bend": 98},
+    "leftArm":  {"pitch": -166, "roll": -24, "bend": 98},
     "rightLeg": {"pitch": 116, "roll": -12, "bend": 136},
     "leftLeg":  {"pitch": 116, "roll": 12, "bend": 136},
 }
@@ -622,7 +628,7 @@ STANDINGDOGGY_HER_A = {  # standing bent over, hands on her own knees
 }
 STANDINGDOGGY_HER_B = {
     "torso":    {"pitch": 68, "y": -0.2, "z": 1.8},
-    "head":     {"pitch": -50, "roll": 6},
+    "head":     {"pitch": -45, "roll": 6},
     "rightArm": {"pitch": -64, "roll": 10, "bend": 44},
     "leftArm":  {"pitch": -64, "roll": -10, "bend": 44},
     "rightLeg": {"pitch": -60, "roll": -8, "bend": 18},
@@ -688,7 +694,7 @@ REVLEAN_HER_A = {  # astride facing away, leaning back, hands planted behind
 }
 REVLEAN_HER_B = {
     "torso":    {"pitch": -38, "y": -5.8, "z": -1.4},
-    "head":     {"pitch": -50, "roll": 6},
+    "head":     {"pitch": -45, "roll": 6},
     "rightArm": {"pitch": -86, "roll": 18, "bend": 26},
     "leftArm":  {"pitch": -86, "roll": -18, "bend": 26},
     "rightLeg": {"pitch": 82, "roll": -36, "bend": 70},
@@ -820,7 +826,7 @@ BRIDGE_HER_A = {  # back-bridge arch, hips high
 }
 BRIDGE_HER_B = {
     "torso":    {"pitch": -48, "y": 2.4},
-    "head":     {"pitch": -50, "roll": 8},
+    "head":     {"pitch": -45, "roll": 8},
     "rightArm": {"pitch": -110, "roll": 16, "bend": 32},
     "leftArm":  {"pitch": -110, "roll": -16, "bend": 32},
     "rightLeg": {"pitch": 54, "roll": -13, "bend": 86},
@@ -882,7 +888,7 @@ ONELEG_HER_A = {  # standing, one leg raised straight up beside him
     "rightArm": {"pitch": 62, "roll": 12, "bend": 82},
     "leftArm":  {"pitch": 62, "roll": -12, "bend": 82},
     "rightLeg": {"pitch": 2, "roll": -4, "bend": 6},       # standing leg
-    "leftLeg":  {"pitch": 128, "roll": -8, "bend": 8},     # raised leg, near straight up
+    "leftLeg":  {"pitch": 120, "roll": -8, "bend": 8},     # raised leg, near straight up
 }
 ONELEG_HER_B = {
     "torso":    {"pitch": -6, "y": -1.4, "z": 1},
@@ -890,7 +896,7 @@ ONELEG_HER_B = {
     "rightArm": {"pitch": 70, "roll": 14, "bend": 90},
     "leftArm":  {"pitch": 70, "roll": -14, "bend": 90},
     "rightLeg": {"pitch": 4, "roll": -5, "bend": 10},
-    "leftLeg":  {"pitch": 134, "roll": -9, "bend": 14},
+    "leftLeg":  {"pitch": 124, "roll": -9, "bend": 14},
 }
 ONELEG_HIM_A = {  # standing facing her, one hand supporting her raised leg
     "torso":    {"pitch": -14},
@@ -986,8 +992,8 @@ ONSHOULDERS_HER_A = {  # legs folded over his shoulders
 ONSHOULDERS_HER_B = {
     "torso":    {"pitch": -93, "y": -4.4, "z": -1},
     "head":     {"pitch": -28, "roll": 12},
-    "rightArm": {"pitch": -172, "roll": 24, "bend": 96},
-    "leftArm":  {"pitch": -172, "roll": -24, "bend": 96},
+    "rightArm": {"pitch": -166, "roll": 24, "bend": 96},
+    "leftArm":  {"pitch": -166, "roll": -24, "bend": 96},
     "rightLeg": {"pitch": 118, "roll": -10, "bend": 104},
     "leftLeg":  {"pitch": 118, "roll": 10, "bend": 104},
 }
@@ -1200,21 +1206,56 @@ BONES_SNAKE = {  # legacy name -> Blockbench/PAL bone name
 }
 
 
+def fix_pose(pose):
+    """Convert a pose's INTENT (hip offset) into stored legacy values.
+
+    Pose tables below specify torso pitch plus the desired HIP offset
+    (torso "y"/"z" = hip displacement from the neutral hip point (12, 0),
+    in model units). The torso rotates about the body origin, 12 units
+    below the hip, so the stored torso translation must compensate the
+    rotation arc or the torso visually detaches from the legs:
+
+        hip = (torso_y + 12*cos(pitch), torso_z + 12*sin(pitch))
+        =>  torso_y = hip_y - 12*cos(pitch),  torso_z = hip_z - 12*sin(pitch)
+
+    (Fitted exactly, to ~0.02 units, against the built-in Blender-exported
+    "twerk" emote: legZ == torsoZ + 12*sin(pitch) at every keyframe.)
+    Legs get the same hip point (x = rest pivot, y = hip_y, z = hip_z) so
+    waist and legs always stay connected at any pitch.
+    """
+    p = copy.deepcopy(pose)
+    torso = p.get("torso", {})
+    th = math.radians(torso.get("pitch", 0))
+    hip_y = 12 + torso.pop("y", 0)   # intent: hip height (rest = 12)
+    hip_z = torso.pop("z", 0)        # intent: hip forward/back (rest = 0)
+    torso["y"] = round(hip_y - 12 * math.cos(th), 2)
+    torso["z"] = round(hip_z - 12 * math.sin(th), 2)
+    p["torso"] = torso
+    for leg, x_rest in (("rightLeg", -1.9), ("leftLeg", 1.9)):
+        if leg in p:
+            p[leg].setdefault("x", x_rest)
+            p[leg]["y"] = round(hip_y, 2)
+            p[leg]["z"] = round(hip_z, 2)
+    return p
+
+
 def bounce_moves(pose_a, pose_b):
     """Infinite loop: tick 0 neutral -> LOOP_START pose A -> A/B bounce only.
 
     The last keyframe (END_TICK) is pose A again, exactly like at LOOP_START,
     and the emote has isLoop=True with returnTick=LOOP_START, so Emotecraft
     repeats the bounce forever until the player moves/cancels. No settle or
-    auto-finish: the duration is endless.
+    auto-finish: the duration is endless. Every pose passes through
+    fix_pose() so torso/legs stay connected at any pitch.
     """
     moves = []
-    moves.append({"tick": 0, "easing": EASING, **NEUTRAL})
-    moves.append({"tick": LOOP_START, "easing": EASING, **pose_a})
+    moves.append({"tick": 0, "easing": EASING, **fix_pose(NEUTRAL)})
+    moves.append({"tick": LOOP_START, "easing": EASING, **fix_pose(pose_a)})
     tick = LOOP_START + BOUNCE_HALF_PERIOD
     thrust_b = True  # first bounce goes to pose B; role B poses are phased to match
     while tick <= END_TICK:
-        moves.append({"tick": tick, "easing": EASING, **(pose_b if thrust_b else pose_a)})
+        src = pose_b if thrust_b else pose_a
+        moves.append({"tick": tick, "easing": EASING, **fix_pose(src)})
         thrust_b = not thrust_b
         tick += BOUNCE_HALF_PERIOD
     return moves
@@ -1254,15 +1295,27 @@ def build_pal(anim_id, name, description, pose_a, pose_b):
             bone = bones.setdefault(BONES_SNAKE[legacy_name], {})
             rot = [values.get("pitch", 0), values.get("yaw", 0), values.get("roll", 0)]
             bone.setdefault("rotation", {})[t] = {"easing": EASING, "vector": rot}
-            # Positions: only the torso carries offsets in this choreography;
-            # leg x/y in the legacy files are absolute rest pivots, which are
-            # implicit (zero offset) in PAL. Legacy units -> blocks: /16.
-            if legacy_name == "torso" and any(k in values for k in ("x", "y", "z")):
-                pos = [values.get("x", 0), values.get("y", 0), values.get("z", 0)]
-                bone.setdefault("position", {})[t] = {
-                    "easing": EASING,
-                    "vector": [round(v / 16, 4) for v in pos],
-                }
+            # Positions (PAL, in blocks): recover the hip intent from the
+            # stored legacy torso values (see fix_pose), then emit the offset
+            # that keeps the hips connected in PAL space, where the torso
+            # pivot sits at the shoulders (12 units above the hip):
+            #   torso offset = (0, dy - 12 + 12*cos(pitch), dz + 12*sin(pitch))
+            #   leg offset   = (0, dy, dz)          (hip shift is the leg shift)
+            if legacy_name in ("torso", "rightLeg", "leftLeg"):
+                torso = move.get("torso", {})
+                th = math.radians(torso.get("pitch", 0))
+                hip_y = torso.get("y", 0) + 12 * math.cos(th)
+                hip_z = torso.get("z", 0) + 12 * math.sin(th)
+                dy, dz = hip_y - 12, hip_z
+                if legacy_name == "torso":
+                    off = [0, dy - 12 + 12 * math.cos(th), dz + 12 * math.sin(th)]
+                else:
+                    off = [0, dy, dz]
+                if any(abs(v) > 0.01 for v in off):
+                    bone.setdefault("position", {})[t] = {
+                        "easing": EASING,
+                        "vector": [round(v / 16, 4) for v in off],
+                    }
     return {
         "format_version": "1.8.0",
         "geckolib_format_version": 2,

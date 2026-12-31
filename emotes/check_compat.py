@@ -91,8 +91,23 @@ def pair_of(stem):
 
 
 def torso_at(data, tick):
+    """Torso pose at a tick, converted to HIP INTENT.
+
+    Stored legacy torso y/z include the pitch-arc compensation (see
+    fix_pose in generate_emotes.py): hip = torso + 12*(cos, sin)(pitch).
+    This returns {"pitch":..., "y": hip_offset_from_rest, "z": hip_z}
+    so it can be compared against the EXPECTED anchor table.
+    """
+    import math
     move = next(m for m in data["emote"]["moves"] if m["tick"] == tick)
-    return move.get("torso", {})
+    t = move.get("torso", {})
+    th = math.radians(t.get("pitch", 0))
+    return {
+        "pitch": t.get("pitch", 0),
+        "y": round(t.get("y", 0) + 12 * math.cos(th) - 12, 2),
+        "z": round(t.get("z", 0) + 12 * math.sin(th), 2),
+        "roll": t.get("roll", 0),
+    }
 
 
 def main():
@@ -161,6 +176,19 @@ def main():
         for r in ("her", "him"):
             if a[r] == b[r]:
                 problems.append(f"{r} does not change pose at tick 20")
+        # waist connection: leg pivots must sit exactly on the hip point
+        # implied by the torso transform (this was the "torso flies away" bug)
+        for r in ("her", "him"):
+            for tick, intent in ((12, a[r]), (20, b[r])):
+                mv = next(m for m in data[r]["emote"]["moves"] if m["tick"] == tick)
+                for leg in ("rightLeg", "leftLeg"):
+                    lv = mv.get(leg, {})
+                    if abs(lv.get("y", 12) - (12 + intent["y"])) > 0.05 or \
+                       abs(lv.get("z", 0) - intent["z"]) > 0.05:
+                        problems.append(
+                            f"{r} {leg} pivot (y={lv.get('y')}, z={lv.get('z')}) "
+                            f"!= hip (y={12 + intent['y']}, z={intent['z']}) "
+                            f"at tick {tick} — torso/legs disconnected")
         # geometric anchors
         exp = EXPECTED.get(key)
         if exp is None:
