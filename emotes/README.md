@@ -1,0 +1,69 @@
+# Bed Scene emotes for Emotecraft (Minecraft 26.4.1, Fabric)
+
+A matched pair of looping, NSFW-flagged Emotecraft emotes: both players lie
+flat on a bed and bounce in sync — **Bed Scene (Top)** rocks its hips and
+throws its head back, **Bed Scene (Bottom)** lies underneath with knees up,
+gripping the headboard, thrashing in the opposite phase.
+
+> 18+ joke emote for private servers with consenting players only. Both
+> files carry `"nsfw": true`, so they sit behind Emotecraft's NSFW filter.
+
+## Requirements (Minecraft 26.4.1, Fabric)
+
+- Minecraft **26.4.1** (Fabric)
+- **Fabric Loader** 0.20.x for 26.4.x
+- **Emotecraft 3.6.0** build for 26.4 (`3.6.0-b.build.182 for 26.1-26.4`)
+- **PlayerAnimationLibrary** — required by the newest Emotecraft Fabric builds
+
+Get them from the official pages linked on
+[Emotecraft's Modrinth/CurseForge listing](https://www.curseforge.com/minecraft/mc-mods/emotecraft/files/all)
+and follow the current docs at <https://docs.zigythebird.com/emotecraft/>.
+
+## Install
+
+1. Pick **one flavour per role** (don't install both — you'd get duplicates):
+
+   | Role | Primary (recommended) | PAL / Blockbench flavour |
+   |------|-----------------------|--------------------------|
+   | Top | `bed-scene-top.json` | `bed-scene-top_pal.json` |
+   | Bottom | `bed-scene-bottom.json` | `bed-scene-bottom_pal.json` |
+
+   The primary `.json` files use the classic Emotecraft format (same as the
+   built-in emotes) and loop seamlessly — the bounce repeats from tick 12
+   forever until you move. The `_pal.json` files are the same choreography
+   in Blockbench/GeckoLib format for PlayerAnimationLibrary loaders; they
+   loop the whole animation (intro included) and drop the arm-bend channel.
+
+2. Copy the chosen `.json` plus its matching `.png` icon into your instance's
+   **`emotes`** folder — the folder next to `mods`
+   (`.minecraft/emotes/`, or use “Open emotes folder” in Emotecraft's config).
+3. Launch, press **B** to open the emote wheel, and find the pair under
+   All Emotes (enable the NSFW category if your filter hides them).
+
+## Playing the scene
+
+- Stand **on the same bed block, facing the same way**, then start
+  **Top** on one player and **Bottom** on the other as simultaneously as you
+  can — they share identical tick timings, so they stay in sync.
+- Walking/sneaking cancels the emote (that's how you get up).
+- The lying height is tuned for a vanilla bed mattress. If you float or clip
+  on a modded bed, adjust `y` in `TOP_A` / `BOTTOM_A` (see below) and re-run
+  the generator.
+
+## Tuning / regenerating
+
+Edit `generate_emotes.py` and re-run `python3 generate_emotes.py`:
+
+- `BOUNCE_HALF_PERIOD = 8` — ticks between thrust poses (8 ≈ 150 bounces/min;
+  try 10 for 120/min, 6 for 200/min).
+- `TOP_A` / `TOP_B` / `BOTTOM_A` / `BOTTOM_B` — poses in degrees
+  (`pitch` = bend forward/back, `yaw` = turn, `roll` = sideways tilt,
+  `bend` = arm elbow bend, `y`/`z` = torso offsets in model units, 16 = 1 block).
+- `SETTLE_TICK` / `END_TICK` — when the bounce eases into the afterglow pose;
+  the loop itself restarts at `LOOP_START`, so the settle only shows on the
+  first pass through.
+
+To edit visually in Blockbench instead: install the GeckoLib Animation
+Utils plugin, open KosmX's player `.bbmodel` template from
+<https://github.com/KosmX/emotes/tree/dev/blender>, and rebuild the poses on
+the `torso`, `head`, `right_arm`, `left_arm`, `right_leg`, `left_leg` bones.
