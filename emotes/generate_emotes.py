@@ -3,12 +3,18 @@
 Generate the "Bed Scene" Emotecraft emotes (Minecraft 26.4.1 / Fabric).
 
 Outputs, in this folder:
-  bed-scene-top.json         classic Emotecraft JSON (primary, seamless loop)
-  bed-scene-top.png          wheel icon (256x256)
-  bed-scene-bottom.json      classic Emotecraft JSON (primary, seamless loop)
-  bed-scene-bottom.png       wheel icon (256x256)
-  bed-scene-top_pal.json     Blockbench/GeckoLib (PlayerAnimationLibrary) flavour
-  bed-scene-bottom_pal.json  Blockbench/GeckoLib (PlayerAnimationLibrary) flavour
+  bed-scene-top.json             classic Emotecraft JSON (primary, seamless loop)
+  bed-scene-top.png              wheel icon (256x256)
+  bed-scene-bottom.json          classic Emotecraft JSON (primary, seamless loop)
+  bed-scene-bottom.png           wheel icon (256x256)
+  bed-scene-top_pal.json         Blockbench/GeckoLib (PlayerAnimationLibrary) flavour
+  bed-scene-bottom_pal.json      Blockbench/GeckoLib (PlayerAnimationLibrary) flavour
+  couple-boyfriend-top.json      пара: парень сверху (primary)
+  couple-boyfriend-top.png       wheel icon with mars glyph
+  couple-girlfriend-bottom.json  пара: девушка снизу (primary)
+  couple-girlfriend-bottom.png   wheel icon with venus glyph
+  couple-boyfriend-top_pal.json     PAL flavour of the boyfriend emote
+  couple-girlfriend-bottom_pal.json PAL flavour of the girlfriend emote
 
 Install ONE flavour per role into  .minecraft/emotes/  (see README.md here).
 
@@ -96,6 +102,59 @@ BOTTOM_SETTLE = {
     "leftArm":  {"pitch": -136, "roll": -34, "bend": 58},
     "rightLeg": {"pitch": 30, "roll": -24},
     "leftLeg":  {"pitch": 30, "roll": 24},
+}
+
+# --- COUPLE pair: boyfriend on top, girlfriend underneath ------------------
+# Same tick grid as the Bed Scene pair (8-tick bounce, loop from tick 12),
+# so Top/Bottom and Boyfriend/Girlfriend can be mixed freely.
+BOY_A = {  # down, weight on straight arms planted beside her head
+    "torso":    {"pitch": -82, "yaw": 0, "roll": 0, "y": 0.8, "z": 0},
+    "head":     {"pitch": 22, "yaw": 0, "roll": 0},          # looking down at her
+    "rightArm": {"pitch": -88, "roll": 14, "bend": 12},
+    "leftArm":  {"pitch": -88, "roll": -14, "bend": 12},
+    "rightLeg": {"pitch": 42, "roll": -20, "bend": 35},      # knees bent, feet planted
+    "leftLeg":  {"pitch": 42, "roll": 20, "bend": 35},
+}
+BOY_B = {  # thrust: hips drive forward/up
+    "torso":    {"pitch": -68, "yaw": 0, "roll": 0, "y": 2.2, "z": 2.6},
+    "head":     {"pitch": 30, "yaw": 0, "roll": -5},
+    "rightArm": {"pitch": -96, "roll": 18, "bend": 22},
+    "leftArm":  {"pitch": -96, "roll": -18, "bend": 22},
+    "rightLeg": {"pitch": 52, "roll": -25, "bend": 48},
+    "leftLeg":  {"pitch": 52, "roll": 25, "bend": 48},
+}
+BOY_SETTLE = {
+    "torso":    {"pitch": -80, "yaw": 0, "roll": 0, "y": 1.2, "z": 0},
+    "head":     {"pitch": 18, "yaw": 0, "roll": 12},
+    "rightArm": {"pitch": -70, "roll": 22, "bend": 30},
+    "leftArm":  {"pitch": -70, "roll": -22, "bend": 30},
+    "rightLeg": {"pitch": 38, "roll": -16, "bend": 30},
+    "leftLeg":  {"pitch": 38, "roll": 16, "bend": 30},
+}
+
+GIRL_A = {  # rising to meet him, head thrown back
+    "torso":    {"pitch": -94, "yaw": 0, "roll": 0, "y": -4.2, "z": -1},
+    "head":     {"pitch": -24, "yaw": 0, "roll": -14},
+    "rightArm": {"pitch": 58, "roll": 16, "bend": 82},       # arms wrapped around him
+    "leftArm":  {"pitch": 58, "roll": -16, "bend": 82},
+    "rightLeg": {"pitch": 72, "roll": -12, "bend": 64},      # legs raised, wrapped around him
+    "leftLeg":  {"pitch": 72, "roll": 12, "bend": 64},
+}
+GIRL_B = {  # sunk on each thrust, arching back
+    "torso":    {"pitch": -85, "yaw": 0, "roll": 0, "y": -3.3, "z": 1.4},
+    "head":     {"pitch": -8, "yaw": 6, "roll": 16},
+    "rightArm": {"pitch": 46, "roll": 24, "bend": 70},
+    "leftArm":  {"pitch": 46, "roll": -24, "bend": 70},
+    "rightLeg": {"pitch": 62, "roll": -9, "bend": 54},
+    "leftLeg":  {"pitch": 62, "roll": 9, "bend": 54},
+}
+GIRL_SETTLE = {
+    "torso":    {"pitch": -90, "yaw": 0, "roll": 0, "y": -3.6, "z": 0},
+    "head":     {"pitch": -16, "yaw": 0, "roll": 18},
+    "rightArm": {"pitch": 35, "roll": 20, "bend": 60},
+    "leftArm":  {"pitch": 35, "roll": -20, "bend": 60},
+    "rightLeg": {"pitch": 55, "roll": -14, "bend": 45},
+    "leftLeg":  {"pitch": 55, "roll": 14, "bend": 45},
 }
 
 # Bones whose x/y in the legacy format are absolute rest pivots, not offsets.
@@ -217,13 +276,24 @@ HEART = [
 ]
 
 
-def make_icon(path, blanket):
+SYMBOLS = {  # small corner glyphs: mars (boyfriend) / venus (girlfriend)
+    "mars": ({(3, 3), (4, 3), (5, 3), (3, 4), (5, 4), (3, 5), (4, 5), (5, 5),
+              (6, 2), (7, 1), (8, 0), (8, 1), (7, 0)}, (120, 180, 255)),
+    "venus": ({(3, 3), (4, 3), (5, 3), (3, 4), (5, 4), (3, 5), (4, 5), (5, 5),
+               (4, 6), (4, 7), (3, 7), (5, 7), (4, 8)}, (255, 150, 190)),
+}
+
+
+def make_icon(path, blanket, symbol=None):
     """32x32 pixel art (scaled to 256): bed, lumps under a blanket, heart."""
     grid = 32
     lump = tuple(min(255, c + 36) for c in blanket)  # lighter lump tops
+    glyph, glyph_color = SYMBOLS.get(symbol, (set(), (0, 0, 0)))
 
     def px(x, y):
         c = (26, 24, 54) if y < 25 else (74, 52, 38)  # sky / floor
+        if (x, y) in glyph:
+            c = glyph_color
         if y >= 25 and 4 <= x <= 28:
             c = (58, 40, 28)
         if 3 <= x <= 5 and 12 <= y <= 24:  # headboard
@@ -257,6 +327,9 @@ def main():
     top_desc = "18+ - lie on a bed and bounce. Pair with 'Bed Scene (Bottom)' on the same bed."
     bot_desc = "18+ - lie on a bed underneath. Pair with 'Bed Scene (Top)' on the same bed."
 
+    boy_desc = "18+ - пара: парень сверху в упоре на руках. В паре с «Пара: Девушка (снизу)» на одной кровати."
+    girl_desc = "18+ - пара: девушка снизу, ноги вокруг партнёра. В паре с «Пара: Парень (сверху)» на одной кровати."
+
     files = {
         "bed-scene-top.json": build_legacy(
             "Bed Scene (Top)", top_desc, TOP_A, TOP_B, TOP_SETTLE),
@@ -266,6 +339,14 @@ def main():
             "bed_scene_top", "Bed Scene (Top)", top_desc, TOP_A, TOP_B, TOP_SETTLE),
         "bed-scene-bottom_pal.json": build_pal(
             "bed_scene_bottom", "Bed Scene (Bottom)", bot_desc, BOTTOM_A, BOTTOM_B, BOTTOM_SETTLE),
+        "couple-boyfriend-top.json": build_legacy(
+            "Пара: Парень (сверху)", boy_desc, BOY_A, BOY_B, BOY_SETTLE),
+        "couple-girlfriend-bottom.json": build_legacy(
+            "Пара: Девушка (снизу)", girl_desc, GIRL_A, GIRL_B, GIRL_SETTLE),
+        "couple-boyfriend-top_pal.json": build_pal(
+            "couple_boyfriend_top", "Пара: Парень (сверху)", boy_desc, BOY_A, BOY_B, BOY_SETTLE),
+        "couple-girlfriend-bottom_pal.json": build_pal(
+            "couple_girlfriend_bottom", "Пара: Девушка (снизу)", girl_desc, GIRL_A, GIRL_B, GIRL_SETTLE),
     }
     for filename, data in files.items():
         (HERE / filename).write_text(json.dumps(data, indent=2) + "\n")
@@ -273,7 +354,9 @@ def main():
 
     make_icon(HERE / "bed-scene-top.png", (198, 40, 64))
     make_icon(HERE / "bed-scene-bottom.png", (52, 93, 198))
-    print("wrote bed-scene-top.png / bed-scene-bottom.png")
+    make_icon(HERE / "couple-boyfriend-top.png", (52, 93, 198), symbol="mars")
+    make_icon(HERE / "couple-girlfriend-bottom.png", (226, 80, 140), symbol="venus")
+    print("wrote bed-scene-*.png / couple-*.png")
 
 
 if __name__ == "__main__":

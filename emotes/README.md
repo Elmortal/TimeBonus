@@ -67,3 +67,25 @@ To edit visually in Blockbench instead: install the GeckoLib Animation
 Utils plugin, open KosmX's player `.bbmodel` template from
 <https://github.com/KosmX/emotes/tree/dev/blender>, and rebuild the poses on
 the `torso`, `head`, `right_arm`, `left_arm`, `right_leg`, `left_leg` bones.
+
+## Версия для пары: он + она (Couple)
+
+Отдельная пара эмотов именно для парня и девушки — позы заметно различаются,
+а тайминг тот же, что у Bed Scene (шаг 8 тиков, луп с тика 12), поэтому
+пары можно миксовать: например Couple-парня с Bed Scene-девушкой снизу.
+
+| Роль | Primary (рекомендуется) | PAL flavour | Иконка |
+|------|-------------------------|-------------|--------|
+| Парень сверху | `couple-boyfriend-top.json` | `couple-boyfriend-top_pal.json` | `couple-boyfriend-top.png` (♂) |
+| Девушка снизу | `couple-girlfriend-bottom.json` | `couple-girlfriend-bottom_pal.json` | `couple-girlfriend-bottom.png` (♀) |
+
+- **Парень (сверху):** упирается прямыми руками в кровать по бокам от её
+  головы, смотрит на неё вниз, колени согнуты, толкает бёдрами вперёд-вверх.
+- **Девушка (снизу):** руки вокруг партнёра, ноги подняты и обнимают его
+  (согнуты в коленях), на каждый толчок прогибается и тонет в матрас,
+  голова откидывается назад и качается в стороны.
+
+Установка и игра — как выше: одна пара файлов в `.minecraft/emotes/`,
+оба встают на один блок кровати в одну сторону и запускают свои эмоты
+одновременно. Настройка поз — таблицы `BOY_A/BOY_B/BOY_SETTLE` и
+`GIRL_A/GIRL_B/GIRL_SETTLE` в `generate_emotes.py`, затем перегенерация.
