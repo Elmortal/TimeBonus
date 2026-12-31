@@ -3,7 +3,7 @@
   "geckolib_format_version": 2,
   "animations": {
     "pos_lotus_her": {
-      "animation_length": 7.2,
+      "animation_length": 7.0,
       "loop": true,
       "player_animation_library": {
         "name": "\u041f\u043e\u0437\u0430: \u041b\u043e\u0442\u043e\u0441 (\u043e\u043d\u0430 \u043d\u0430 \u043a\u043e\u043b\u0435\u043d\u044f\u0445)",
@@ -145,15 +145,15 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                5,
+                10,
                 0,
                 0
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                5,
+                2,
                 0,
                 0
               ]
@@ -284,16 +284,16 @@
               "easing": "inOutSine",
               "vector": [
                 0.0,
-                -0.3125,
-                0.0375
+                -0.375,
+                0.0875
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
                 0.0,
-                -0.3125,
-                0.0375
+                -0.2875,
+                0.0
               ]
             }
           }
@@ -431,17 +431,17 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                54,
+                64,
                 0,
-                -18
+                -23
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                54,
+                58,
                 0,
-                -18
+                -20
               ]
             }
           }
@@ -579,17 +579,17 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                54,
+                64,
                 0,
-                18
+                23
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                54,
+                58,
                 0,
-                18
+                20
               ]
             }
           }
@@ -719,17 +719,17 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                -14,
+                -26,
                 0,
-                17
+                -6
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                -14,
+                -16,
                 0,
-                17
+                12
               ]
             }
           }
@@ -859,15 +859,15 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                58,
+                72,
                 0,
-                12
+                14
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                58,
+                66,
                 0,
                 12
               ]
@@ -999,15 +999,15 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                58,
+                72,
                 0,
-                -12
+                -14
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                58,
+                66,
                 0,
                 -12
               ]

@@ -59,9 +59,12 @@ Edit `generate_emotes.py` and re-run `python3 generate_emotes.py`:
 - `TOP_A` / `TOP_B` / `BOTTOM_A` / `BOTTOM_B` — poses in degrees
   (`pitch` = bend forward/back, `yaw` = turn, `roll` = sideways tilt,
   `bend` = arm elbow bend, `y`/`z` = torso offsets in model units, 16 = 1 block).
-- `SETTLE_TICK` / `END_TICK` — when the bounce eases into the afterglow pose;
-  the loop itself restarts at `LOOP_START`, so the settle only shows on the
-  first pass through.
+- **Duration is endless**: every emote is `isLoop: true` with
+  `returnTick = 12` and `endTick = 140`, where the pose at tick 140 is
+  exactly pose A again — so the A/B bounce repeats seamlessly forever
+  until the player moves or cancels the emote. There is no auto-finish
+  and no settle pose any more. `LOOP_TICKS` in the generator controls how
+  many bounce cycles (8) make up one pass of the loop segment.
 
 To edit visually in Blockbench instead: install the GeckoLib Animation
 Utils plugin, open KosmX's player `.bbmodel` template from
@@ -87,10 +90,25 @@ the `torso`, `head`, `right_arm`, `left_arm`, `right_leg`, `left_leg` bones.
 
 Установка и игра — как выше: одна пара файлов в `.minecraft/emotes/`,
 оба встают на один блок кровати в одну сторону и запускают свои эмоты
-одновременно. Настройка поз — таблицы `BOY_A/BOY_B/BOY_SETTLE` и
-`GIRL_A/GIRL_B/GIRL_SETTLE` в `generate_emotes.py`, затем перегенерация.
+одновременно. Настройка поз — таблицы `BOY_A/BOY_B` и `GIRL_A/GIRL_B`
+в `generate_emotes.py`, затем перегенерация. Длительность у всех эмотов
+бесконечная: луп A↔B крутится вечно, пока игрок не двинется/не отменит эмот.
 
-## Библиотека поз (6 поз × 2 роли)
+## Готовые зипы по ролям
+
+В папке `../zips/` лежат два архива (собираются генератором автоматически):
+
+- **`emotes-for-her.zip`** — только женские роли: 14 эмотов
+  (`bed-scene-bottom`, `couple-girlfriend-bottom`, все `pos-*-her`) —
+  по `.json` + `.png` + `INSTALL.txt`.
+- **`emotes-for-him.zip`** — только мужские роли: 14 эмотов
+  (`bed-scene-top`, `couple-boyfriend-top`, все `pos-*-him`) —
+  по `.json` + `.png` + `INSTALL.txt`.
+
+Распаковать всё в `.minecraft/emotes/` — и готово. В зипах только primary
+(legacy) flavour; PAL-варианты лежат рядом в этой папке, если нужны именно они.
+
+## Библиотека поз (12 поз × 2 роли)
 
 Каждая поза — пара эмотов «она» (♀) + «он» (♂), файлы `pos-<поза>-her.*` и
 `pos-<поза>-him.*` (+ PAL-варианты `*_pal.json`). Все на том же тайминге
@@ -105,9 +123,16 @@ the `torso`, `head`, `right_arm`, `left_arm`, `right_leg`, `left_leg` bones.
 | Ложки на боку | спереди на боку, вдавливается назад | сзади на боку, обнимает за талию | оба на боку в одну сторону, он вплотную сзади |
 | Лотос | на его коленях лицом к нему, руки за шеей | сидя со скрещенными ногами, держит её | сидя лицом друг к другу на одном блоке |
 | Стоя у кровати | наклонена, опирается руками на кровать | стоит сзади, наклонившись, руки на талии | она у края кровати наклоняется на неё, он вплотную сзади стоя |
+| Ноги вверх | на спине, ноги подняты вверх, держится за изголовье | сверху в упоре на руках между её ног | оба на кровати как в обычной миссионерской, её ноги подняты |
+| Сбоку лицом к лицу | на боку, обнимает его, ноги переплетены | на боку лицом к ней (зеркальный вал), обнимает в ответ | лёжа рядом на боку лицом друг к другу |
+| На коленях в одну сторону | сидит у него на коленях спиной к его груди, болтает ногами | сидит на краю кровати, ноги свешены, держит её за талию | он на краю кровати свесив ноги, она у него на коленях, оба в одну сторону |
+| На краю кровати | на спине на краю, таз у края, голени свешены, ноги разведены | стоит у края лицом к ней, наклонившись | она на краю кровати, он стоит перед кроватью у края лицом к ней |
+| Лягушка лёжа | лёжа на животе, ноги разведены «лягушкой» | на коленях сзади, нагнувшись над ней | на кровати, она на животе спереди, он сзади на коленях |
+| У стены стоя | стоит лицом к нему, одна нога поднята вокруг его пояса, руки за шеей | стоит лицом к ней, поддерживает её ногу и талию | у стены/кровати вплотную лицом друг к другу |
 
 Иконки различаются цветом одеяла по позе + ♂/♀ по роли. Позы сидения и
 коленей рассчитаны на кровать/мягкую поверхность; если на обычной кровати
 тело чуть висит или тонет — подправь `y`/`z` в таблицах поз
-(`DOGGY_*`, `COWGIRL_*`, `REVCOWGIRL_*`, `SPOON_*`, `LOTUS_*`, `STANDING_*`
-в `generate_emotes.py`) и перегенерируй.
+(`DOGGY_*`, `COWGIRL_*`, `REVCOWGIRL_*`, `SPOON_*`, `LOTUS_*`, `STANDING_*`,
+`LEGSUP_*`, `FACE2FACE_*`, `LAP_*`, `EDGE_*`, `PRONE_*`, `WALL_*`
+в `generate_emotes.py`) и перегенерируй — зипы в `../zips/` пересоберутся сами.

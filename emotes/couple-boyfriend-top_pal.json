@@ -3,7 +3,7 @@
   "geckolib_format_version": 2,
   "animations": {
     "couple_boyfriend_top": {
-      "animation_length": 7.2,
+      "animation_length": 7.0,
       "loop": true,
       "player_animation_library": {
         "name": "\u041f\u0430\u0440\u0430: \u041f\u0430\u0440\u0435\u043d\u044c (\u0441\u0432\u0435\u0440\u0445\u0443)",
@@ -145,15 +145,15 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                -80,
+                -68,
                 0,
                 0
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                -80,
+                -82,
                 0,
                 0
               ]
@@ -284,15 +284,15 @@
               "easing": "inOutSine",
               "vector": [
                 0.0,
-                0.075,
-                0.0
+                0.1375,
+                0.1625
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
                 0.0,
-                0.075,
+                0.05,
                 0.0
               ]
             }
@@ -431,17 +431,17 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                38,
+                52,
                 0,
-                -16
+                -25
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                38,
+                42,
                 0,
-                -16
+                -20
               ]
             }
           }
@@ -579,17 +579,17 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                38,
+                52,
                 0,
-                16
+                25
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                38,
+                42,
                 0,
-                16
+                20
               ]
             }
           }
@@ -719,17 +719,17 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                18,
+                30,
                 0,
-                12
+                -5
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                18,
+                22,
                 0,
-                12
+                0
               ]
             }
           }
@@ -859,17 +859,17 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                -70,
+                -96,
                 0,
-                22
+                18
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                -70,
+                -88,
                 0,
-                22
+                14
               ]
             }
           }
@@ -999,17 +999,17 @@
             "6.60": {
               "easing": "inOutSine",
               "vector": [
-                -70,
+                -96,
                 0,
-                -22
+                -18
               ]
             },
-            "7.20": {
+            "7.00": {
               "easing": "inOutSine",
               "vector": [
-                -70,
+                -88,
                 0,
-                -22
+                -14
               ]
             }
           }
